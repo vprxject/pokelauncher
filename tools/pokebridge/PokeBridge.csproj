@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PokeBridge: puente entre PokeLauncher y PKHeX.Core (GPL-3.0-or-later).
+       Necesita el código de PKHeX al lado: PKHeXCore apunta a PKHeX.Core.csproj.
+       dotnet build -c Release -p:PKHeXCore=ruta\a\PKHeX\PKHeX.Core\PKHeX.Core.csproj -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>preview</LangVersion>
+    <UseAppHost>false</UseAppHost>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>none</SatelliteResourceLanguages>
+    <Version>1.0.0</Version>
+    <Product>PokeBridge (PokeLauncher)</Product>
+    <PKHeXCore Condition="'$(PKHeXCore)' == ''">..\..\..\PKHeX\PKHeX.Core\PKHeX.Core.csproj</PKHeXCore>
+  </PropertyGroup>
+  <!-- PKHeXCore también puede apuntar al PKHeX.Core.dll que trae la versión portable. -->
+  <ItemGroup Condition="!$(PKHeXCore.EndsWith('.dll'))">
+    <ProjectReference Include="$(PKHeXCore)" />
+  </ItemGroup>
+  <ItemGroup Condition="$(PKHeXCore.EndsWith('.dll'))">
+    <Reference Include="PKHeX.Core" HintPath="$(PKHeXCore)" />
+  </ItemGroup>
+</Project>

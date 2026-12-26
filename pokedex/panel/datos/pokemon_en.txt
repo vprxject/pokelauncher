@@ -1,0 +1,23 @@
+29 Nidoran-F
+32 Nidoran-M
+772 Type: Null
+984 Great Tusk
+985 Scream Tail
+986 Brute Bonnet
+987 Flutter Mane
+988 Slither Wing
+989 Sandy Shocks
+990 Iron Treads
+991 Iron Bundle
+992 Iron Hands
+993 Iron Jugulis
+994 Iron Moth
+995 Iron Thorns
+1005 Roaring Moon
+1006 Iron Valiant
+1009 Walking Wake
+1010 Iron Leaves
+1020 Gouging Fire
+1021 Raging Bolt
+1022 Iron Boulder
+1023 Iron Crown

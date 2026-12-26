@@ -1,0 +1,23 @@
+Carpeta de emuladores.
+
+En la version portable (Releases en GitHub) ya vienen aqui, sin configurar:
+
+  mGBA\mGBA.exe            Game Boy / Color / Advance   (mGBA 0.10.5, portable)
+  melonDS\melonDS.exe      Nintendo DS                  (melonDS 1.1)
+  Azahar\azahar.exe        Nintendo 3DS                 (Azahar 2126.2, portable: carpeta user\)
+  Ryujinx\Ryujinx.exe      Nintendo Switch              (Ryujinx 1.3.163, portable; sin claves ni firmware)
+  UPR-FVX\UPR-FVX.jar      Randomizer                   (Universal Pokemon Randomizer FVX 1.6.3, trae su Java)
+  PKHeX\PKHeX.exe          Editor de partidas           (PKHeX 26.12.02)
+  PokeBridge\             Ruleta -> partida             (tools/pokebridge compilado, usa PKHeX.Core)
+  dotnet\                 .NET 10.0.16 x64             (Runtime + Windows Desktop Runtime, para los dos de arriba)
+
+Si usas el codigo fuente, puedes copiar aqui esa misma estructura y el launcher
+los detecta solo. Si no, indica la ruta de cada .exe en Ajustes > Emuladores.
+
+- mGBA: para que sea portable, crea un archivo vacio llamado portable.ini junto a mGBA.exe.
+- Azahar: para que sea portable, crea una carpeta llamada user junto a azahar.exe.
+
+Si no esta la carpeta dotnet, PKHeX y la ruleta usan el .NET 10 instalado en Windows
+(".NET Desktop Runtime 10").
+
+Switch: las claves y el firmware los pones tu, de tu consola. El launcher los busca en tu PC.

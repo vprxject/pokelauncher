@@ -1,0 +1,19 @@
+[package]
+name = "pokepuente"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[dependencies]
+iroh = "=1.7.0"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "io-std", "sync"] }
+bytes = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+panic = "abort"
+
+[features]
+prueba = ["iroh/test-utils"]

@@ -1,0 +1,9 @@
+Mete aqui tus ROMs de Pokemon (puedes usar subcarpetas).
+
+Formatos: .gb .gbc .gba (Game Boy), .nds (DS), .3ds .cci .cxi .cia (3DS), .nsp .xci (Switch).
+Los .cia salen en la Biblioteca con el boton "Instalar en Azahar" (pon tambien aqui
+su actualizacion y DLC y se instalan a la vez). Tienen que estar descifrados.
+
+Las partidas .sav de GB/GBA/DS van junto a la ROM con el mismo nombre.
+
+Si prefieres otra carpeta, cambiala en Ajustes > General.
