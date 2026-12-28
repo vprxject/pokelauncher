@@ -1,13 +1,13 @@
-<p align="center"><a href="https://github.com/vprxject/pokelauncher/releases/latest"><img src="docs/cabecera.svg" alt="PokeLauncher: tus juegos de Pokémon en una sola biblioteca" width="100%"></a></p>
+<p align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip"><img src="docs/cabecera.svg" alt="PokeLauncher: tus juegos de Pokémon en una sola biblioteca" width="100%"></a></p>
 
 <p align="center">
 <a href="https://github.com/vprxject/pokelauncher/releases/latest"><img src="https://img.shields.io/github/v/release/vprxject/pokelauncher?label=versi%C3%B3n&color=F2552C&labelColor=1B1B2F&style=for-the-badge" alt="Última versión"></a>
-<a href="https://github.com/vprxject/pokelauncher/releases"><img src="https://img.shields.io/github/downloads/vprxject/pokelauncher/total?label=descargas&color=FFB224&labelColor=1B1B2F&style=for-the-badge" alt="Descargas"></a>
+<a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip"><img src="https://img.shields.io/github/downloads/vprxject/pokelauncher/total?label=descargas&color=FFB224&labelColor=1B1B2F&style=for-the-badge" alt="Descargas"></a>
 <img src="https://img.shields.io/badge/Windows-64%20bits-4A4A78?labelColor=1B1B2F&style=for-the-badge" alt="Windows de 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0-4A4A78?labelColor=1B1B2F&style=for-the-badge" alt="Licencia GPL-3.0"></a>
 </p>
 
-<h3 align="center"><a href="https://github.com/vprxject/pokelauncher/releases/latest">⬇️ Descargar gratis</a> &nbsp;·&nbsp; <a href="#empieza-en-tres-pasos">Cómo empezar</a> &nbsp;·&nbsp; <a href="#preguntas-frecuentes">Dudas</a></h3>
+<h3 align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip">⬇️ Descargar gratis</a> &nbsp;·&nbsp; <a href="#empieza-en-tres-pasos">Cómo empezar</a> &nbsp;·&nbsp; <a href="#preguntas-frecuentes">Dudas</a></h3>
 
 PokeLauncher junta **tus** juegos de Pokémon, de Game Boy a Switch, y abre cada uno con su emulador. Los emuladores
 ya vienen puestos: tú solo pones los juegos.
@@ -20,13 +20,15 @@ ya vienen puestos: tú solo pones los juegos.
 
 ## Empieza en tres pasos
 
-1. **Descarga** el archivo `PokeLauncher-…-portable-win64.zip` de la [última versión](https://github.com/vprxject/pokelauncher/releases/latest) y
-   descomprímelo donde quieras. No hay que instalar nada.
+1. **[Descarga PokeLauncher](https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip)**
+   y descomprímelo donde quieras. No hay que instalar nada.
 2. **Mete tus juegos** en la carpeta `ROMs`.
 3. **Haz doble clic en `iniciar.bat`.** Tus juegos salen solos. Elige uno y pulsa **Jugar**.
 
 > [!NOTE]
 > Windows puede avisar al abrirlo, porque el programa no está firmado. Descárgalo solo de esta página.
+>
+> ¿Te dice que no encuentra Python? Has bajado el zip de `actualizacion`, que solo lo usa el launcher. Baja el del paso 1.
 
 ## 🔥 Tu locke, al lado del juego
 
