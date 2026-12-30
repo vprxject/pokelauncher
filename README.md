@@ -1,13 +1,13 @@
-<p align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip"><img src="docs/cabecera.svg" alt="PokeLauncher: tus juegos de Pokémon en una sola biblioteca" width="100%"></a></p>
+<p align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.10/PokeLauncher-v1.9.10-portable-win64.zip"><img src="docs/cabecera.svg" alt="PokeLauncher: tus juegos de Pokémon en una sola biblioteca" width="100%"></a></p>
 
 <p align="center">
 <a href="https://github.com/vprxject/pokelauncher/releases/latest"><img src="https://img.shields.io/github/v/release/vprxject/pokelauncher?label=versi%C3%B3n&color=F2552C&labelColor=1B1B2F&style=for-the-badge" alt="Última versión"></a>
-<a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip"><img src="https://img.shields.io/github/downloads/vprxject/pokelauncher/total?label=descargas&color=FFB224&labelColor=1B1B2F&style=for-the-badge" alt="Descargas"></a>
+<a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.10/PokeLauncher-v1.9.10-portable-win64.zip"><img src="https://img.shields.io/github/downloads/vprxject/pokelauncher/total?label=descargas&color=FFB224&labelColor=1B1B2F&style=for-the-badge" alt="Descargas"></a>
 <img src="https://img.shields.io/badge/Windows-64%20bits-4A4A78?labelColor=1B1B2F&style=for-the-badge" alt="Windows de 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0-4A4A78?labelColor=1B1B2F&style=for-the-badge" alt="Licencia GPL-3.0"></a>
 </p>
 
-<h3 align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip">⬇️ Descargar gratis</a> &nbsp;·&nbsp; <a href="#empieza-en-tres-pasos">Cómo empezar</a> &nbsp;·&nbsp; <a href="#preguntas-frecuentes">Dudas</a></h3>
+<h3 align="center"><a href="https://github.com/vprxject/pokelauncher/releases/download/v1.9.10/PokeLauncher-v1.9.10-portable-win64.zip">⬇️ Descargar gratis</a> &nbsp;·&nbsp; <a href="#empieza-en-tres-pasos">Cómo empezar</a> &nbsp;·&nbsp; <a href="#preguntas-frecuentes">Dudas</a></h3>
 
 PokeLauncher junta **tus** juegos de Pokémon, de Game Boy a Switch, y abre cada uno con su emulador. Los emuladores
 ya vienen puestos: tú solo pones los juegos.
@@ -20,15 +20,16 @@ ya vienen puestos: tú solo pones los juegos.
 
 ## Empieza en tres pasos
 
-1. **[Descarga PokeLauncher](https://github.com/vprxject/pokelauncher/releases/download/v1.9.8/PokeLauncher-v1.9.8-portable-win64.zip)**
+1. **[Descarga PokeLauncher](https://github.com/vprxject/pokelauncher/releases/download/v1.9.10/PokeLauncher-v1.9.10-portable-win64.zip)**
    y descomprímelo donde quieras. No hay que instalar nada.
 2. **Mete tus juegos** en la carpeta `ROMs`.
-3. **Haz doble clic en `iniciar.bat`.** Tus juegos salen solos. Elige uno y pulsa **Jugar**.
+3. **Haz doble clic en `Abrir PokeLauncher`.** Tus juegos salen solos. Elige uno y pulsa **Jugar**.
 
 > [!NOTE]
-> Windows puede avisar al abrirlo, porque el programa no está firmado. Descárgalo solo de esta página.
+> La primera vez, Windows puede decir «Publicador desconocido», porque el programa no está firmado: pulsa **Ejecutar**.
+> Descárgalo solo de esta página.
 >
-> ¿Te dice que no encuentra Python? Has bajado el zip de `actualizacion`, que solo lo usa el launcher. Baja el del paso 1.
+> Al abrirlo te ofrece un acceso directo con el logo para el Escritorio.
 
 ## 🔥 Tu locke, al lado del juego
 
@@ -42,6 +43,11 @@ rellena solo** mientras juegas. En GBA lo apuntas tú.
 </tr>
 </table>
 
+**Pásate la Liga y desbloquea el diseño de ese juego.** Hay 22, cada uno con su versión shiny, que sale si acabas con un
+variocolor en el equipo. Luego lo pones en el panel de cualquier juego.
+
+<p align="center"><img src="docs/panel-disenos.gif" alt="El mismo panel con cuatro diseños animados distintos" width="100%"></p>
+
 ## ⚔️ Combate online con amigos
 
 Uno crea la sala y pasa la invitación. El otro la pega y entra. Funciona en 3DS y Switch, sin tocar el router.
@@ -50,8 +56,8 @@ Uno crea la sala y pasa la invitación. El otro la pega y entra. Funciona en 3DS
 
 ## 🎲 Una partida distinta cada vez
 
-Cambia salvajes, iniciales, entrenadores y mucho más. Elige Suave, Nuzlocke o Caos total, o ajústalo a tu gusto. Tu
-juego original no se toca.
+Cambia salvajes, iniciales, entrenadores y mucho más. Elige Suave, Nuzlocke o Caos total, o ajústalo a tu gusto: tus tres
+iniciales, combates dobles, jefes más duros… Cada juego enseña solo lo que admite, y tu juego original no se toca.
 
 ![Pestaña Randomizar con los modos Suave, Nuzlocke y Caos total](docs/captura-randomizar.jpg)
 
@@ -63,8 +69,10 @@ Un premio para quien gana y un castigo para quien pierde. Casi todo lo que sale 
 
 ## También trae
 
-- 💾 **Copias de tus partidas.** Una antes y otra después de jugar, para volver atrás. En Switch, si eliges antes la carpeta.
-- 🖥️ **Mejores gráficos.** Más resolución en DS y 3DS, y filtros de pantalla en GBA.
+- 💾 **Copias de tus partidas.** Una antes y otra después de jugar, para volver atrás. En Switch, si hay varios usuarios en
+  Ryujinx o usas otro emulador, elige antes la carpeta.
+- 🖥️ **Mejores gráficos.** Más resolución en DS, 3DS, Espada y Escudo, y filtros de pantalla en GBA.
+- 🎮 **Tu juego en Discord.** Tus amigos ven a qué juegas. Se quita en Ajustes.
 - ✏️ **PKHeX.** Abre el editor con la partida de tu juego ya cargada.
 - 📋 **Exportar equipo.** Copia el equipo del panel para usarlo en Pokémon Showdown.
 - 🔄 **Actualizaciones.** Te avisa cuando hay versión nueva y la pones con un clic.
@@ -147,11 +155,18 @@ los límites de nivel. Al jugar, el panel se pone al lado del emulador.
 - En una partida recién empezada, el equipo aparece después de guardar una vez.
 - **Exportar equipo** lo copia en el formato de Pokémon Showdown.
 - En el combate online no sale.
+- **Diseños:** se eligen en las opciones del panel, en **Diseño del panel…**. Ahí también se quita la animación, con
+  **Fondo animado**. En Leyendas Arceus, que no tiene Liga, se desbloquea con los cinco señoriales.
 
 **Qué lee de tu PC:** en 3DS y Switch, el panel lee la partida guardada y la memoria del emulador que ha abierto el
 launcher. Lo abre solo con permiso de lectura, así que no puede cambiar nada del juego, y no envía nada a ningún sitio.
 Leer la memoria de otro programa puede hacer que algún antivirus avise. Para que no lo haga, quita
 **Rellenar solo** en las opciones del panel: entonces va a mano.
+
+**Qué descarga:** los fondos animados de los diseños vienen dentro. La imagen del Pokémon no: se baja de
+[PokeAPI](https://github.com/PokeAPI/sprites) (en GitHub) la primera vez que se ve ese diseño y se guarda en
+`data/disenos/`. Como al abrir cualquier página, GitHub ve tu IP. Sin internet, sale solo el fondo. Los diseños de
+Let's Go no llevan imagen.
 
 Más detalles: [`docs/panel-automatico.md`](docs/panel-automatico.md).
 
@@ -187,6 +202,7 @@ que la borres, y al crear la sala se pregunta tu IP pública a `checkip.amazonaw
 **Switch:** los mismos botones, sin Radmin. El launcher pone en la Ryujinx de los dos la misma
 clave de sala (va en la invitación) y el juego os ve como si estuvierais al lado. Tenéis que
 llevar la misma versión del juego. En Espada y Escudo: **Y** (Y-Comm), sin conectarse a Internet.
+En la 1.9.10 la sala de Switch no se ha vuelto a probar entre dos PCs: haced antes una prueba corta.
 
 </details>
 
@@ -200,6 +216,9 @@ MT, objetos, tiendas, tabla de tipos y extras. También acepta cadenas de ajuste
 
 - La ROM original no se toca: la nueva va a `data/randomizadas/` con su `.log` y un `.rando.json`.
 - Misma semilla + mismas opciones = misma partida.
+- Al crearla le pones un nombre, que sale en **Randomizadas** y se cambia en su ficha. El archivo no cambia de nombre.
+- En **Randomizadas**, «Ver o editar» enseña con qué opciones se creó una y las cambia en esa misma ROM. Se queda
+  una copia de la de antes al lado (`….anterior`).
 - `pokedex/java/PokedexRando` aplica las opciones a la clase `Settings` del randomizer por
   reflexión y llama a su modo línea de comandos con el Java que trae el propio randomizer.
 
@@ -268,10 +287,11 @@ juego abierto. Lo hace `PokeBridge` (`tools/pokebridge`, C# con PKHeX.Core) con 
 |---|---|
 | GB / GBA / DS | junto a la ROM con el mismo nombre (`Juego.sav`, estados `.ss0-9`/`.ml0-9`) |
 | 3DS | `<usuario Azahar>\sdmc\Nintendo 3DS\…\title\00040000\<id>\data\` |
-| Switch | eliges la carpeta: **⋯ › Elegir carpeta de partida** |
+| Switch | la encuentra en Ryujinx. Con varios usuarios u otro emulador, la eliges: **⋯ › Elegir carpeta de partida** |
 
 - Con *copia automática* se guarda un `.zip` antes y después de cada partida (si ha cambiado).
 - **Ver copias** lista las copias y permite restaurar; antes se guarda la partida actual.
+- En 3DS y Switch, el juego original y sus versiones randomizadas usan la misma partida: restaurar la cambia en todos.
 - Se conservan las últimas N copias por juego, en `data/backups/<id del juego>/`.
 
 </details>
@@ -328,9 +348,30 @@ y se guardan en `data/covers/switch/` (sin internet se usa una generada).
 <summary><b>Gráficos</b></summary>
 <br>
 
-**Ajustes › Gráficos**: shader de GBA (mGBA), resolución de DS (melonDS, OpenGL) y
+**Ajustes › Gráficos**: filtro de pantalla de GBA (shader de mGBA, sin él de serie), resolución de DS (melonDS, OpenGL) y
 resolución + filtro de texturas de 3DS (Azahar). Se escriben en la configuración de cada
 emulador justo antes de abrir el juego (`pokedex/graphics.py`).
+
+**Espada y Escudo** (Ryujinx) tienen tres niveles: Equilibrado (2×), Alto (3×) y Máximo (4×), que suben
+la resolución, suavizan los bordes y afinan las texturas. De fábrica no se toca nada. Solo afectan a esos
+dos juegos y se quitan eligiendo «Como lo tenga Ryujinx» (`pokedex/switch_graphics.py`).
+
+</details>
+
+<details>
+<summary><b>Discord</b></summary>
+<br>
+
+Con un juego abierto, en tu perfil de Discord sale «Jugando a Pokémon X con PokeLauncher», la consola y el
+tiempo que llevas. El launcher se lo dice al Discord de tu PC: no pide tu cuenta ni guarda datos de ella. Los
+juegos que no reconoce salen sin nombre.
+
+Para quitarlo: **Ajustes › General › Mostrar a qué juegas**, o deja de compartir tu actividad en Discord. «No
+molestar» solo silencia los avisos: el juego se sigue viendo.
+
+**¿Usas Medal y sale el suyo?** Discord enseña el de Medal en vez del de PokeLauncher. Para que salga el nuestro,
+en Medal ve a *Settings › Privacy & Security › Privacy & Visibility* y apaga *Promote my Medal profile using Rich
+Presence*. Medal sigue grabando igual.
 
 </details>
 
@@ -365,7 +406,7 @@ Necesitas **Python 3.11+** (marca *Add Python to PATH* al instalarlo).
 git clone https://github.com/vprxject/pokelauncher.git
 cd pokelauncher
 instalar.bat
-iniciar.bat
+"Abrir PokeLauncher.bat"
 ```
 
 Los emuladores no están en el repositorio: copia la carpeta `emuladores/` de la versión
@@ -388,13 +429,15 @@ Python y emuladores lleva: si no cambia, el launcher baja solo el pequeño.
 
 ```
 main.py                 arranque
-iniciar.bat             abre el launcher (Python portable o .venv)
+Abrir PokeLauncher.bat  abre el launcher (Python portable o .venv)
 instalar.bat            crea .venv e instala PySide6 (solo desde el código)
 pokedex/catalog.py      los 37 juegos principales: plataforma, generación, alias, códigos
 pokedex/romscan.py      escaneo de carpetas e identificación
 pokedex/saves.py        partidas, copias y restauración
+pokedex/discord.py      «Jugando a… con PokeLauncher» en Discord
 pokedex/graphics.py     shaders y resolución de los emuladores
 pokedex/randomizer.py   opciones y presets del randomizer
+pokedex/rando_edit.py   ver y editar las opciones de una ROM ya randomizada
 pokedex/online.py       salas de Azahar, invitaciones, Radmin
 pokedex/bridge.py       conexión automática de 3DS (tools/pokepuente, usa iroh)
 pokedex/online_guide.py  causas y soluciones cuando el online de 3DS no conecta
