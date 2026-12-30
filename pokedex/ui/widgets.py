@@ -189,6 +189,15 @@ class Combo(QComboBox):
         p.drawComplexControl(QStyle.CC_ComboBox, opt)
         p.drawControl(QStyle.CE_ComboBoxLabel, opt)
 
+    def showPopup(self):
+        """La lista, tan ancha como su texto más largo. Se mide al abrir, ya con la letra y los márgenes de verdad."""
+        view = self.view()
+        view.ensurePolished()
+        text = max((view.fontMetrics().horizontalAdvance(self.itemText(i)) for i in range(self.count())), default=0)
+        bar = view.verticalScrollBar().sizeHint().width() if self.count() > self.maxVisibleItems() else 0
+        view.setMinimumWidth(max(self.width(), text + bar + 44))
+        super().showPopup()
+
 
 class LinkButton(QAbstractButton):
     """Acción secundaria en texto, con una punta de flecha («Editar partida ›»)."""
@@ -756,6 +765,11 @@ def short_title(game: Game) -> str:
     return short_name(game.title)
 
 
+def display_title(game: Game) -> str:
+    """El nombre que le puso el jugador o, si no tiene, el del juego."""
+    return game.name or short_title(game)
+
+
 def draw_cover(p: QPainter, game: Game, x: float, bottom: float, w: float, h: float,
                center: bool = False) -> QRectF:
     """Pinta la portada entera (sin recortar) apoyada en `bottom`. Devuelve dónde ha quedado."""
@@ -856,10 +870,12 @@ class GameCardDelegate(QStyledItemDelegate):
         p.setFont(theme.text_font(15, 600))
         ty = y + size + 11
         p.drawText(QRectF(x, ty, size, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(short_title(game), Qt.ElideRight, size))
+                   p.fontMetrics().elidedText(display_title(game), Qt.ElideRight, size))
         p.setFont(theme.text_font(13))
         p.setPen(QColor(theme.LIVE if live else theme.FAINT))
         sub = f"Semilla {game.rando.get('seed', '?')}" if game.randomized else game.platform_name
+        if game.name:
+            sub = short_title(game)
         p.drawText(QRectF(x, ty + 20, size, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(sub, Qt.ElideRight, size))
         p.restore()

@@ -11,18 +11,20 @@ from pathlib import Path
 from PySide6.QtCore import (QEasingCurve, QElapsedTimer, QPointF, QProcess, QPropertyAnimation,
                             QRectF, Qt, QTimer, Signal)
 from PySide6.QtGui import (QColor, QPainter, QPen, QPixmap, QPolygonF, QRegion, QTextCursor)
-from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QComboBox,
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication, QComboBox, QCompleter,
                                QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView,
                                QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QScrollArea, QSizePolicy, QSlider, QSpinBox,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import logs, procs
+from .. import logs, procs, rando_edit
 from .. import randomizer as rnd
 from ..config import Config
 from ..romscan import Game
+from ..panel.games import species as species_names
 from . import icons, theme
 from .util import open_in_explorer
+from .rando_view import ask_name
 from .widgets import (Callout, CategoryDelegate, Collapsible, Combo, CutPanel, GameListModel,
                       GameRowDelegate, SectionTitle, ToggleSwitch, button, card, cover_pixmap, divider, icon_button,
                       label, short_title, slab, subtitle)
@@ -173,6 +175,87 @@ class PercentSlider(QWidget):
             self.slider.style().polish(self.slider)
 
 
+class GensPicker(QWidget):
+    """Botones de la 1.ª a la 7.ª: los marcados, en `value()`."""
+    changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.buttons: dict[int, QToolButton] = {}
+        for g in range(1, 8):
+            b = QToolButton()
+            b.setText(str(g))
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFixedSize(30, 32)
+            b.setAccessibleName(f"{g}.ª generación")
+            b.setToolTip(f"{g}.ª generación")
+            b.setStyleSheet(f"QToolButton {{ background: {theme.SURFACE_2}; color: {theme.MUTED}; "
+                            "border: 2px solid transparent; font-weight: 600; padding: 0; }"
+                            f"QToolButton:hover {{ color: {theme.TEXT}; }}"
+                            f"QToolButton:focus {{ border-color: {theme.TEXT}; }}"
+                            f"QToolButton:checked {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; }}"
+                            f"QToolButton:disabled {{ color: {theme.FAINT}; }}")
+            b.toggled.connect(lambda _=False: self.changed.emit())
+            lay.addWidget(b)
+            self.buttons[g] = b
+
+    def value(self) -> list[int]:
+        return [g for g, b in self.buttons.items() if b.isChecked()]
+
+    def set_value(self, gens):
+        for g, b in self.buttons.items():
+            b.setChecked(g in (gens or []))
+
+    def set_last(self, last: int):
+        """Solo se ven las generaciones que existen en el juego elegido."""
+        for g, b in self.buttons.items():
+            b.setVisible(g <= last)
+
+
+class SpeciesCombo(QComboBox):
+    """Elegir un Pokémon escribiendo parte del nombre o su número."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMaxVisibleItems(12)
+        self.last = -1
+        self.set_last(max(rnd.MAX_SPECIES.values()))
+        search = self.completer()
+        search.setCompletionMode(QCompleter.PopupCompletion)
+        search.setFilterMode(Qt.MatchContains)
+        search.setCaseSensitivity(Qt.CaseInsensitive)
+        self.lineEdit().editingFinished.connect(self._tidy)
+
+    def set_last(self, last: int):
+        """Deja en la lista los que existen en el juego. Si el elegido no está, vuelve a «Al azar»."""
+        if last == self.last:
+            return
+        keep, self.last = self.currentData() or 0, last
+        before = self.blockSignals(True)
+        self.clear()
+        self.addItem("Al azar", 0)
+        for n, name in enumerate(species_names()[1:last + 1], 1):
+            self.addItem(f"{name}  {n:03d}", n)
+        self.setCurrentIndex(max(0, self.findData(keep)))
+        self.blockSignals(before)
+
+    def _tidy(self):
+        """Lo escrito a medias se cambia por el Pokémon que coincide o por el que había."""
+        text = self.currentText().strip().lower()
+        if text != self.itemText(self.currentIndex()).lower():
+            i = next((i for i in range(self.count())
+                      if text and text in (self.itemText(i).lower(), self.itemText(i).lower().split("  ")[0],
+                                           str(self.itemData(i)))), self.currentIndex())
+            self.setCurrentIndex(i)
+        self.setEditText(self.itemText(self.currentIndex()))
+
+
 class OptionRow(QWidget):
     """Fila de una opción: título y explicación a la izquierda, control a la derecha."""
 
@@ -235,6 +318,14 @@ def explain_error(err: str) -> str:
         return "No se puede escribir en la carpeta de randomizadas (Ajustes › Emuladores)."
     if "Invalid settings string" in err:
         return "La cadena de ajustes no es válida para este randomizer."
+    if "available for trainers" in err or "Could not find a wild Species" in err:
+        return ("No hay bastantes Pokémon para esa mezcla de opciones. Quita las opciones de tipos, "
+                "«Solo Pokémon que puedes encontrar tú» o alguna generación marcada de menos.")
+    if "starter" in err.lower() and ("valid" in err or "nough" in err or "available" in err):
+        return ("Ningún Pokémon cumple todo lo que pides para los iniciales. Quita alguna condición "
+                "o marca más generaciones.")
+    if "Could not randomize Evolutions" in err:
+        return "No sale un reparto de evoluciones con esas opciones. Prueba otra semilla o quita alguna condición."
     if "Could not save ROM" in err:
         return ("El randomizer ha hecho los cambios pero no ha podido guardar la ROM. "
                 "El motivo exacto está en el registro: pásaselo a quien te ayude.")
@@ -249,13 +340,14 @@ class RunPanel(CutPanel):
 
 
 class RandomizerPage(QWidget):
-    randomized = Signal(str)      # ruta de la ROM nueva
+    randomized = Signal(str, str)      # ruta de la ROM nueva y su nombre
     play_requested = Signal(str)
 
     def __init__(self, config: Config, parent=None):
         super().__init__(parent)
         self.config = config
         self.games: list[Game] = []
+        self.names: dict[str, str] = {}      # el nombre de cada randomizada, por su ruta
         self.widgets: dict[str, QWidget] = {}
         self.rows: dict[str, OptionRow] = {}
         self.proc: QProcess | None = None
@@ -264,6 +356,9 @@ class RandomizerPage(QWidget):
         self.last_string = ""
         self.preset_name = "Suave"
         self._loading = False
+        self._fitted: Game | None = None
+        self.editing: tuple[Game, Game] | None = None     # (la randomizada que se edita, su juego original)
+        self.apply_edit = None           # lo pone la ventana principal: enseña los cambios y los aplica
         self.clock = QElapsedTimer()
         self.tick = QTimer(self, interval=500, timeout=self._update_progress)
 
@@ -308,6 +403,15 @@ class RandomizerPage(QWidget):
         lay.addWidget(self.picker_empty)
         lay.addStretch(0)
         return frame
+
+    def _suggest_name(self, g: Game, out: Path) -> str:
+        """El que ya tenía si se sobrescribe; si no, «Escudo random 2», el primero libre."""
+        if self.names.get(str(out)):
+            return self.names[str(out)]
+        used, n = {x.lower() for x in self.names.values()}, 1
+        while f"{short_title(g)} random {n}".lower() in used:
+            n += 1
+        return f"{short_title(g)} random {n}"
 
     def set_games(self, games: list[Game]):
         keep = self.current_game().id if self.current_game() else None
@@ -355,8 +459,57 @@ class RandomizerPage(QWidget):
         if g:
             self.sel_cover.setPixmap(self._cover(g))
 
+    # --- editar una ya creada -----------------------------------------------------------
+    def edit(self, made: Game, base: Game) -> bool:
+        """Pone las opciones de una ROM ya creada para cambiarlas en ella misma."""
+        if self.busy():
+            return False
+        self.game_search.clear()
+        row = next((i for i, g in enumerate(self.game_model.games) if g.id == base.id), None)
+        if row is None:
+            return False
+        self.game_list.setCurrentIndex(self.game_model.index(row))
+        r = made.rando
+        values = rando_edit.saved_values(r)
+        self.string_edit.setPlainText("" if values else r.get("settings_string") or "")
+        self.use_string.setChecked(not values)
+        if values:
+            strange = rando_edit.unknown_options(values)
+            name = r.get("preset") or CUSTOM
+            self._apply_preset_values({k: v for k, v in values.items() if k not in strange},
+                                      name if name in rnd.PRESETS else CUSTOM)
+        self.editing = (made, base)
+        self.result.setVisible(False)
+        self.result_row.setVisible(False)
+        self.seed_edit.setText(str(r["seed"]))
+        self._show_editing()
+        return True
+
+    def _show_editing(self):
+        on = self.editing is not None
+        self.edit_note.setVisible(on)
+        self.seed_row.setEnabled(not on)            # con otra semilla cambiaría todo, también tus Pokémon
+        self.seed_note.setText("Al editar se queda la misma semilla." if on else
+                               "Misma semilla y mismas opciones dan la misma partida.")
+        self.string_row.setEnabled(not on)
+        self.go_btn.setText("Aplicar a esta ROM" if on else "Randomizar")
+        if on:
+            self.edit_note.set_text(
+                f"Estás editando <b>{html.escape(self.editing[0].rom_path.stem)}</b>. Conserva tu partida, y antes de "
+                "aplicar verás todo lo que cambia. "
+                f"<a href='salir' style='color:{theme.TEXT}'>Dejar de editar</a>")
+        self._refresh_go()
+
+    def _stop_editing(self):
+        if self.editing and not self.busy():
+            self.editing = None
+            self.seed_edit.setText(str(rnd.new_seed()))
+            self._show_editing()
+
     def _on_game(self):
         g = self.current_game()
+        if g and self.editing and g.id != self.editing[1].id:
+            self._stop_editing()
         if g:
             self.sel_cover.setPixmap(self._cover(g))
             self.sel_title.setText(short_title(g))
@@ -418,6 +571,11 @@ class RandomizerPage(QWidget):
         self.string_note.setVisible(False)
         lay.addWidget(self.string_note)
 
+        self.edit_note = Callout("info", "")
+        self.edit_note.text.linkActivated.connect(lambda _l: self._stop_editing())
+        self.edit_note.setVisible(False)
+        lay.addWidget(self.edit_note)
+
         self.options_body = QWidget()
         body = QHBoxLayout(self.options_body)
         body.setContentsMargins(0, 0, 0, 0)
@@ -434,6 +592,7 @@ class RandomizerPage(QWidget):
         col.setContentsMargins(0, 0, 16, 40)
         col.setSpacing(0)
         self.sections: list[QWidget] = []
+        self.dividers: dict[str, QWidget] = {}
         for group, opts in rnd.OPTION_GROUPS:
             self.categories.addItem(QListWidgetItem(group))
             head = label(group, "h2")
@@ -446,10 +605,11 @@ class RandomizerPage(QWidget):
                 row = OptionRow(opt, w)
                 self.rows[opt.key] = row
                 if i:
-                    col.addWidget(divider())
+                    self.dividers[opt.key] = divider()
+                    col.addWidget(self.dividers[opt.key])
                 col.addWidget(row)
         col.addSpacing(10)
-        col.addWidget(label("Si una opción no existe en el juego elegido, se ignora.", "faint",
+        col.addWidget(label("Solo salen las opciones que admite el juego elegido.", "faint",
                             wrap=True))
         col.addStretch(1)
         self.option_scroll = QScrollArea()
@@ -484,9 +644,10 @@ class RandomizerPage(QWidget):
         if getattr(self, "_jump", None) is not None:       # ha pulsado un apartado: se respeta
             return
         bar = self.option_scroll.verticalScrollBar()
-        row = max((i for i, h in enumerate(self.sections) if h.y() <= y + 60), default=0)
+        shown = [i for i, h in enumerate(self.sections) if h.isVisibleTo(h.parentWidget())]
+        row = max((i for i in shown if self.sections[i].y() <= y + 60), default=0)
         if bar.maximum() and y >= bar.maximum():
-            row = len(self.sections) - 1
+            row = shown[-1]
         self.categories.setCurrentRow(row)
 
     def _make_widget(self, opt: rnd.Opt) -> QWidget:
@@ -499,9 +660,15 @@ class RandomizerPage(QWidget):
                 w.addItem(text, value)
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             w.setMinimumContentsLength(12)
-            w.view().setMinimumWidth(w.view().sizeHintForColumn(0) + 24)
             w.setFixedWidth(244)             # todos igual de anchos y cabe la opción más larga
             w.currentIndexChanged.connect(self._changed)
+        elif opt.kind == "species":
+            w = SpeciesCombo()
+            w.setFixedWidth(244)
+            w.currentIndexChanged.connect(self._changed)
+        elif opt.kind == "gens":
+            w = GensPicker()
+            w.changed.connect(self._changed)
         elif opt.suffix.strip() == "%":
             w = PercentSlider(opt.min, opt.max)
             w.valueChanged.connect(self._changed)
@@ -534,6 +701,8 @@ class RandomizerPage(QWidget):
                 w.setChecked(bool(v))
             elif isinstance(w, QComboBox):
                 w.setCurrentIndex(max(0, w.findData(v)))
+            elif isinstance(w, GensPicker):
+                w.set_value(v)
             else:
                 w.setValue(int(v))
         self._loading = False
@@ -548,8 +717,9 @@ class RandomizerPage(QWidget):
     def _refresh_enabled(self):
         if not self.rows:
             return
-        values = self.values()
         g = self.current_game()
+        self._fit_to_game(g)
+        values = self.values()
         defaults = rnd.default_values()
         counts = []
         for group, opts in rnd.OPTION_GROUPS:
@@ -557,12 +727,25 @@ class RandomizerPage(QWidget):
             for opt in opts:
                 active = rnd.is_active(opt, values)
                 exists = rnd.exists_in(opt, g)
+                valid = opt.kind != "choice" or rnd.choice_ok(opt, values[opt.key], g)
                 row = self.rows[opt.key]
+                show = exists and (active or not opt.enabled_value)
+                row.setVisible(show)
                 row.setEnabled(active and exists)
-                row.set_note("" if exists else "No disponible en este juego")
-                if active and exists and values[opt.key] != defaults[opt.key]:
+                clash = active and valid and rnd.clashes(opt.key, values, g)
+                row.set_note(f"«{self.widgets[opt.key].currentText()}» no existe en este "
+                             "juego: se queda como si no la hubieras elegido" if not valid else
+                             clash or "")
+                if opt.key in self.dividers:
+                    self.dividers[opt.key].setVisible(show and any(
+                        rnd.exists_in(o, g) for o in opts[:opts.index(opt)]))
+                if active and exists and valid and not clash and values[opt.key] != defaults[opt.key]:
                     n += 1
             counts.append(n)
+        for i, (_group, opts) in enumerate(rnd.OPTION_GROUPS):
+            some = any(rnd.exists_in(o, g) for o in opts)
+            self.sections[i].setVisible(some)
+            self.categories.item(i).setHidden(not some)
         for i, n in enumerate(counts):
             self.categories.item(i).setData(CategoryDelegate.CountRole, n)
         total = sum(counts)
@@ -571,6 +754,21 @@ class RandomizerPage(QWidget):
             f"<b>{self.preset_name}</b>, {total} opciones cambiadas" if total else
             f"<b>{self.preset_name}</b>, sin cambios todavía")
         self._refresh_go()
+
+    def _fit_to_game(self, g: Game | None):
+        """Los desplegables, con los valores que admite el juego elegido."""
+        if g is self._fitted:
+            return
+        self._fitted = g
+        for key, w in self.widgets.items():
+            opt = rnd.ALL_OPTS[key]
+            if opt.kind == "choice":
+                for i, (value, _text) in enumerate(opt.choices):
+                    w.model().item(i).setEnabled(rnd.choice_ok(opt, value, g))
+            elif opt.kind == "gens":
+                w.set_last(g.gen if g and g.gen else 7)
+            elif opt.kind == "species":
+                w.set_last(rnd.max_species(g) or max(rnd.MAX_SPECIES.values()))
 
     # presets
     def _set_preset(self, name: str):
@@ -707,7 +905,9 @@ class RandomizerPage(QWidget):
 
         lay.addWidget(label("Semilla", "h3"))
         lay.addSpacing(6)
-        row = QHBoxLayout()
+        self.seed_row = QWidget()
+        row = QHBoxLayout(self.seed_row)
+        row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
         self.seed_edit = QLineEdit(str(rnd.new_seed()), objectName="Mono")
         self.seed_edit.textChanged.connect(self._refresh_go)
@@ -717,10 +917,10 @@ class RandomizerPage(QWidget):
         dice.setFixedHeight(38)
         row.addWidget(self.seed_edit, 1)
         row.addWidget(dice)
-        lay.addLayout(row)
+        lay.addWidget(self.seed_row)
         lay.addSpacing(6)
-        lay.addWidget(label("Misma semilla y mismas opciones dan la misma partida.", "caption",
-                            wrap=True))
+        self.seed_note = label("Misma semilla y mismas opciones dan la misma partida.", "caption", wrap=True)
+        lay.addWidget(self.seed_note)
         lay.addSpacing(16)
 
         self.string_row = QWidget()
@@ -808,19 +1008,32 @@ class RandomizerPage(QWidget):
             QMessageBox.warning(self, "Falta la cadena", "Pega una cadena de ajustes o desactiva la opción.")
             return
         values = None if settings_string else self.values()
-        out = rnd.output_path(self.config, g, seed)
-        if out.exists() and QMessageBox.question(
+        wrong = rnd.problem(values, g) if values else ""
+        if wrong:
+            QMessageBox.warning(self, "Revisa las opciones", wrong)
+            return
+        edit, changed = self.editing, None
+        if edit:
+            before = rando_edit.saved_values(edit[0].rando)
+            if values and before:
+                changed = rando_edit.option_changes(before, values, g)
+            if changed == [] or settings_string and settings_string == edit[0].rando.get("settings_string"):
+                QMessageBox.information(self, "Sin cambios", "No has cambiado ninguna opción que afecte a este juego.")
+                return
+        out = rando_edit.output_path(edit[0]) if edit else rnd.output_path(self.config, g, seed)
+        if not edit and out.exists() and QMessageBox.question(
                 self, "Ya existe", f"Ya hay una ROM con esa semilla:\n{out.name}\n\n¿Sobrescribirla?"
         ) != QMessageBox.Yes:
             return
-        program, args, workdir = rnd.build_swsh_command(g, out, seed, values) if sw else \
-            rnd.build_command(self.config, g, out, seed, values, settings_string)
-
+        name = "" if edit else ask_name(self, self._suggest_name(g, out))
+        if name is None:
+            return
         self.log.clear()
         self._print(f"Randomizando {g.title} (semilla {seed})…\n")
         self.pending = {"game": g, "seed": seed, "out": out, "values": values,
                         "preset": self.preset_name if values else "Cadena de ajustes",
-                        "string": settings_string}
+                        "string": settings_string, "changes": [], "edit": edit, "changed": changed,
+                        "parts": None, "name": name}
         self.go_btn.setEnabled(False)
         self.go_btn.setText("Randomizando…")
         self.result.setVisible(False)
@@ -830,7 +1043,19 @@ class RandomizerPage(QWidget):
         self.clock.start()
         self._update_progress()
         self.tick.start()
+        self._launch()
 
+    def _launch(self):
+        p = self.pending
+        p["errors"], p["output"] = [], []
+        if p["edit"]:
+            program, args, workdir = rando_edit.build_command(self.config, p["game"], p["edit"][0], p["out"],
+                                                              p["values"], p["string"])
+        elif rnd.is_swsh(p["game"]):
+            program, args, workdir = rnd.build_swsh_command(p["game"], p["out"], p["seed"], p["values"])
+        else:
+            program, args, workdir = rnd.build_command(self.config, p["game"], p["out"], p["seed"],
+                                                       p["values"], p["string"])
         self.proc = QProcess(self)
         self.proc.setProgram(program)
         self.proc.setArguments(args)
@@ -848,12 +1073,17 @@ class RandomizerPage(QWidget):
             if line.startswith("SETTINGS_STRING="):
                 self.pending["string"] = line.split("=", 1)[1].strip()
                 continue
+            if line.startswith("CHANGES="):
+                self.pending["parts"] = rando_edit.parse_changes(line.split("=", 1)[1])
+                continue
             if line.strip().isdigit() or line.startswith("Picked up "):   # ruido de Java
                 continue
             if line.startswith("Usage: java"):
                 self._hide_usage = True        # la ayuda del randomizer no aporta nada aquí
             if getattr(self, "_hide_usage", False):
                 continue
+            if self.pending is not None:
+                self.pending["output"].append(line)
             if line.startswith("ERROR:") and self.pending is not None:
                 self.pending.setdefault("errors", []).append(line[6:].strip())
             self._print(line)
@@ -867,7 +1097,9 @@ class RandomizerPage(QWidget):
 
     def _finished(self, code, _status):
         p = self.pending
-        if code == 0 and p and p["out"].exists():
+        if code == 0 and p and p["edit"] and p["out"].exists():
+            self._finish_edit(p)
+        elif code == 0 and p and p["out"].exists():
             logs.log.info("Randomizer: %s creado", p["out"].name)
             rnd.write_sidecar(p["out"], p["game"], p["seed"], p["preset"], p["values"], p["string"])
             self._print(f"\n✔ Listo: {p['out'].name}\n")
@@ -875,29 +1107,90 @@ class RandomizerPage(QWidget):
             self.last_string = p["string"]
             secs = self.clock.elapsed() // 1000
             self._show_result(True, f"<b>ROM creada</b> en {secs // 60}:{secs % 60:02d}<br>"
-                                    f"<span style='color:{theme.MUTED}'>{p['out'].name}</span><br>"
-                                    "Ya la tienes en <b>Randomizadas</b>.")
+                                    f"<span style='color:{theme.MUTED}'>{html.escape(p['name'] or p['out'].name)}</span><br>"
+                                    "Ya la tienes en <b>Randomizadas</b>."
+                                    + self._changes_text(p["changes"]))
             self.copy_btn.setEnabled(bool(self.last_string))
             self.seed_edit.setText(str(rnd.new_seed()))
-            self.randomized.emit(str(p["out"]))
+            self.randomized.emit(str(p["out"]), p["name"])
         else:
+            if p and self._retry(p):
+                return
             self._print(f"\n✖ El randomizer terminó con error (código {code}).\n")
             errors = (p or {}).get("errors") or []
             logs.log.error("Randomizer: falló %s (código %s): %s",
                            p["game"].title if p else "?", code, " | ".join(errors) or "sin detalle")
             reason = explain_error(errors[0]) if errors else "Mira el registro para ver el motivo."
+            if p and p["edit"]:
+                self._remove(p["out"])
+                reason += " No se ha cambiado nada: tu ROM y tu partida siguen como estaban."
             self._show_result(False, f"<b>El randomizer ha fallado.</b><br>{html.escape(reason)}")
         self._hide_usage = False
         self._done()
 
-    def _show_result(self, ok: bool, text: str):
-        self.result.set_kind("ok" if ok else "error")
+    def _finish_edit(self, p: dict):
+        """La editada está creada aparte: se enseña qué cambia y, si acepta, se pone en lugar de la suya."""
+        made, base = p["edit"]
+        self.tick.stop()
+        self.status.setVisible(False)
+        self.progress.setVisible(False)
+        if p["changes"] and p["values"]:             # se quitó alguna condición para poder crearla
+            p["changed"] = rando_edit.option_changes(rando_edit.saved_values(made.rando), p["values"], base)
+        done = bool(self.apply_edit) and self.apply_edit(made, base, p["out"], p["changed"], p["parts"], p["preset"],
+                                                         p["values"], p["string"])
+        self._remove(p["out"])
+        if not done:
+            self._print("\nNo se ha cambiado nada.\n")
+            self._show_result(False, "<b>No se ha cambiado nada.</b> Tu ROM y tu partida siguen como estaban.",
+                              kind="info")
+            return
+        self._print(f"\n✔ Listo: {made.rom_path.name}\n")
+        self.last_output, self.last_string = str(made.rom_path), p["string"]
+        self._show_result(True, f"<b>Cambios aplicados</b><br><span style='color:{theme.MUTED}'>"
+                                f"{html.escape(made.rom_path.name)}</span><br>Sigue con tu partida, sin cargar estados "
+                                "guardados del emulador de antes." + self._changes_text(p["changes"]))
+        self.copy_btn.setEnabled(bool(self.last_string))
+        self.editing = None
+        self.seed_edit.setText(str(rnd.new_seed()))
+
+    @staticmethod
+    def _remove(out: Path):
+        for part in ("", ".log", ".part", rnd.SIDE_SUFFIX):
+            try:
+                Path(str(out) + part).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    def _retry(self, p: dict) -> bool:
+        """Si las opciones no dejaban ningún Pokémon, repite con una condición menos."""
+        less = rnd.relax(p["values"], p["game"], "".join(p["output"])) if p["values"] else None
+        if not less:
+            return False
+        p["values"], change = less
+        p["changes"].append(change)
+        p["string"] = ""
+        logs.log.warning("Randomizer: %s, se repite. %s", p["game"].title, change)
+        self._print(f"\n↻ Con todo lo elegido no quedan Pokémon suficientes. {change} Lo intento otra vez…\n")
+        if self.proc:
+            self.proc.deleteLater()
+        self._launch()
+        return True
+
+    @staticmethod
+    def _changes_text(changes: list[str]) -> str:
+        if not changes:
+            return ""
+        return ("<br><br><b>Con todo lo que elegiste no quedaban Pokémon suficientes.</b><br>"
+                + "<br>".join(html.escape(c) for c in changes))
+
+    def _show_result(self, ok: bool, text: str, kind: str = ""):
+        self.result.set_kind(kind or ("ok" if ok else "error"))
         self.result.set_text(text)
         self.result.setVisible(True)
         self.result_row.setVisible(ok)
         last = self.result_row if ok else self.result
         QTimer.singleShot(50, lambda: self.run_scroll.ensureWidgetVisible(last, 0, 20))
-        if not ok:
+        if not ok and not kind:
             self.log_section.set_expanded(True)
 
     def _done(self):
@@ -907,8 +1200,7 @@ class RandomizerPage(QWidget):
         if self.proc:
             self.proc.deleteLater()
         self.proc = None
-        self.go_btn.setText("Randomizar")
-        self._refresh_go()
+        self._show_editing()
 
     def busy(self) -> bool:
         return self.proc is not None
@@ -923,9 +1215,5 @@ class RandomizerPage(QWidget):
         self.proc.waitForFinished(3000)
         out = p.get("out")
         if out:
-            for f in (out, Path(str(out) + ".log"), Path(str(out) + ".part")):
-                try:
-                    Path(f).unlink(missing_ok=True)
-                except OSError:
-                    pass
+            self._remove(out)
         self._done()

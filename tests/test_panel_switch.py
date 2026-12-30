@@ -1,6 +1,7 @@
 """El panel en Switch: partidas, memoria de Ryujinx y exportar el equipo."""
 import base64
 import struct
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -8,7 +9,7 @@ import pytest
 import fake67
 import fake89 as F
 from pokedex import pkhex, switch
-from pokedex.panel import export, games, live89, pkm67, pkm89 as P, state, watcher
+from pokedex.panel import export, fight89, games, live89, pkm67, pkm89 as P, state, watcher
 
 KEYS = tuple(F.FILES)
 GAME, KIND = P.GAMES["shield"], P.EB
@@ -384,6 +385,61 @@ def test_sent_to_the_pc_leaves_the_team(ram):
     assert refs(live, 2 * live89.BOX_EVERY) == ["01020304"]
 
 
+@pytest.mark.parametrize("first", ["equipo", "cajas"])
+@pytest.mark.parametrize("wait", range(live89.BOX_EVERY))
+def test_taken_out_of_the_pc_joins_the_team(ram, first, wait):
+    """Las cajas se miran menos que el equipo: da igual cuál de los dos cambie antes."""
+    live, mons, k = alone(ram, spot={"cajas": SPOT[1]})
+    ram.put(SPOT[1], live.save.box)
+    place(ram, SPOT[0], mons[:1])
+    apart(ram, mons[:2])
+    search(live)
+    there, old = SPOT[1] + 40 * GAME.slot, live.save.box[40 * GAME.slot:41 * GAME.slot]
+    assert refs(live, 1 + wait) == ["01020304", "DEADBEEF"]
+    moves = [lambda out: ram.put(there, old if out else mons[1]), lambda out: apart(ram, mons[:2 if out else 1])]
+    for out, want in ((False, ["01020304"]), (True, ["01020304", "DEADBEEF"])) * 2:
+        for move in moves if first == "cajas" else moves[::-1]:
+            move(out)
+            live.read()
+        assert refs(live, 4 * live89.BOX_EVERY) == want
+
+
+@pytest.mark.parametrize("first", ["equipo", "cajas"])
+@pytest.mark.parametrize("wait", range(live89.BOX_EVERY))
+@pytest.mark.parametrize("known", [True, False])
+def test_swapped_with_one_in_the_pc(ram, first, wait, known):
+    live, mons, k = alone(ram, spot={"cajas": SPOT[1]})
+    there = SPOT[1] + 40 * GAME.slot
+    ram.put(SPOT[1], live.save.box)
+    apart(ram, mons[:2])
+    if known:
+        search(live)
+    ram.put(there, mons[2])                                      # si no, con las cajas sin reconocer
+    search(live)
+    assert refs(live, 2 * live89.BOX_EVERY + wait) == ["01020304", "DEADBEEF"]
+    assert bool(live.boxes) == known
+    moves = [lambda: ram.put(there, mons[1]), lambda: apart(ram, [mons[0], mons[2]])]
+    for move in moves if first == "cajas" else moves[::-1]:
+        move()
+        live.read()
+    assert refs(live, 4 * live89.BOX_EVERY) == ["01020304", "7F000001"]
+
+
+def test_released_from_the_pc_does_not_come_back(ram):
+    """Un sitio que se ha quedado atrás no devuelve al equipo a quien ya no está."""
+    live, mons, k = alone(ram, spot={"cajas": SPOT[1]})
+    there, old = SPOT[1] + 40 * GAME.slot, live.save.box[40 * GAME.slot:41 * GAME.slot]
+    ram.put(SPOT[1], live.save.box)
+    apart(ram, mons[:2])
+    search(live)
+    refs(live)
+    ram.put(there, mons[1])
+    assert refs(live, 2 * live89.BOX_EVERY) == ["01020304"]
+    ram.put(there, old)
+    apart(ram, [F.change(mons[0], k, level=30), mons[1]])
+    assert refs(live, 4 * live89.BOX_EVERY) == ["01020304"]
+
+
 def test_a_capture_seen_only_when_saving_is_looked_into(ram):
     live, mons, k = alone(ram)
     place(ram, SPOT[0], mons[:1])
@@ -439,6 +495,9 @@ def turn(live, ram, mons, k, **changed):
     for _ in range(12):
         assert live.read().party == was
     fight(ram, mons, k, **changed)
+    if was[0].hp is None or changed["hp"] < was[0].hp:           # empieza el ataque: el golpe aún no se ve
+        for _ in range(int(fight89.STRIKE)):
+            assert live.read().party[0].hp == was[0].hp
     assert live.read().party[0].hp == changed["hp"]
 
 
@@ -482,6 +541,35 @@ def test_the_next_fight_is_seen_from_the_start(ram):
     assert hp(live, 3) == before
     fight(ram, mons, k)
     turn(live, ram, mons, k, hp=7)
+
+
+def test_a_double_battle_waits_for_the_blow(ram):
+    """El Escudo real del 30-12: caía en el panel mientras el ataque aún iba hacia él."""
+    live, mons, k = in_game(ram, spot={"combate": [x + 20 for x in CARDS], "pantalla": CARDS[1] + 20})
+    fight(ram, mons, k)
+    first, second = (m.hp for m in live.read().party[:2])
+    now = lambda times=1: [m.hp for m in [live.read() for _ in range(times)][-1].party[:2]]
+    # Los cálculos: cae el segundo y el primero pierde 2. La pantalla lo enseña de uno en uno
+    ram.put(CARDS[0], card(mons[0], k, hp=first - 2))
+    ram.put(CARDS[0] + 0x7A0, card(mons[1], k, hp=0))
+    assert now(4) == [first, second]
+    ram.put(CARDS[1] + 0x7A0, card(mons[1], k, hp=0))            # empieza el ataque
+    assert now(4) == [first, second]
+    ram.put(CARDS[1], card(mons[0], k, hp=first - 2))            # y el siguiente: el otro ya se ha visto
+    assert now() == [first, 0]
+    assert now(6) == [first - 2, 0]
+
+
+def test_a_blow_to_both_at_once_waits_too(ram):
+    live, mons, k = in_game(ram, spot={"combate": [x + 20 for x in CARDS], "pantalla": CARDS[1] + 20})
+    fight(ram, mons, k)
+    before = [m.hp for m in live.read().party[:2]]
+    for at in CARDS:
+        ram.put(at, card(mons[0], k, hp=1))
+        live.read()
+        ram.put(at + 0x7A0, card(mons[1], k, hp=0))
+        assert [m.hp for m in live.read().party[:2]] == before
+    assert [m.hp for m in [live.read() for _ in range(7)][-1].party[:2]] == [1, 0]
 
 
 def test_without_the_screen_it_waits_for_the_next_turn(ram):
@@ -622,3 +710,104 @@ def test_the_dead_are_not_exported(monkeypatch):
     party = P.read_save(F.save("shield"), "shield")[0].party
     export.team("shield", party, None, {**run_with().s, "cementerio": [{"ref": "DEADBEEF"}]})
     assert len(sent[0]["mons"]) == 2
+
+
+# --- partida recién empezada, sin guardar todavía
+ME, WHO = 0xE4E9059F, 0x200_0000
+
+
+def player(code=45, owner=ME, name="Dani"):
+    raw = bytearray(0x110)
+    raw[0xB0:0xB0 + 2 * len(name)] = name.encode("utf-16-le")
+    struct.pack_into("<IBBBB", raw, 160, owner, code, 0, 4, 7)
+    return bytes(raw)
+
+
+def unsaved(ram, slots=(APART, GAP), who=WHO):
+    t = iter(range(1, 100_000))
+    live = live89.LiveSwitch(ram, replace(GAME, slots=slots, who=who), "shield", clock=lambda: next(t))
+    live.scan()
+    return live
+
+
+def first(live, times=live89.STAYS):
+    snap = [live.read() for _ in range(times)][-1]
+    return [m.ref for m in snap.party] if snap else None
+
+
+@pytest.fixture
+def mine():
+    return [ball(m, owner=ME) for m in team()]
+
+
+def test_the_first_pokemon_shows_without_saving(ram, mine):
+    apart(ram, [])
+    live = unsaved(ram)
+    assert first(live, 10) is None
+    ram.put(WHO, player())
+    assert first(live, 10) is None                                # hay jugador, pero aún nadie en el equipo
+    apart(ram, mine[:1])
+    assert live.read() is None                                    # no se cree a la primera
+    assert first(live) == ["01020304"] and live.direct
+    search(live)
+    assert first(live, 1) == ["01020304"]
+    apart(ram, mine[:2])                                          # y desde ahí, como siempre
+    assert first(live, 1) == ["01020304", "DEADBEEF"]
+    snap, save = P.read_save(F.save("shield"), "shield")          # al guardar, manda lo guardado
+    live.know(snap, save)
+    assert not live._new_game and len(live.team) == 3
+
+
+def test_found_even_if_it_is_somewhere_else(ram, mine):
+    ram.put(WHO + 0x4320, player())
+    apart(ram, mine[:1], at=0x250_0000, gap=0x290)
+    live = unsaved(ram)
+    search(live)
+    assert first(live, 25) == ["01020304"] and live.apart == [[0x250_0000, 0x290]]
+
+
+@pytest.mark.parametrize("wrong", ["otro entrenador", "salvaje", "sin jugador", "otro juego", "mezcla", "basura"])
+def test_nobody_else_is_taken_for_yours(ram, mine, wrong):
+    ram.put(WHO, b"" if wrong == "sin jugador" else player(44 if wrong == "otro juego" else 45))
+    rival = ball(team()[1], owner=0x12345678)
+    apart(ram, {"otro entrenador": [rival], "salvaje": [ball(mine[0], n=0)],
+                "mezcla": [mine[0], rival]}.get(wrong, mine[:1]))
+    if wrong == "basura":
+        ram.put(APART + 3 * GAP, b"\x01\x02\x03")
+    live = unsaved(ram)
+    search(live)
+    assert first(live, 60) is None and not live.team
+
+
+def test_a_saved_game_does_not_need_it(ram, mine):
+    ram.put(WHO, player())
+    live = reader(ram)
+    apart(ram, mine[:1])
+    assert live.team and not live._new_game
+    assert not live89.LiveSwitch(ram, P.GAMES["scarlet"], "scarlet")._new_game
+
+
+def test_a_fight_before_saving(ram, mine):
+    ram.put(WHO, player())
+    apart(ram, mine[:1])
+    live = unsaved(ram)
+    first(live)
+    fight(ram, mine[:1])
+    search(live)
+    live.scan()
+    search(live)
+    assert live.read().party[0].hp and live.spot["combate"]
+    turn(live, ram, mine[:1], KIND, hp=0)
+
+
+def test_says_once_that_saving_helps(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setattr(watcher, "PATIENCE", 0)
+    got, ready = [], threading.Event()
+    w = watcher.Watcher("shield", 0, [tmp_path], lambda s: (got.append(s), ready.set()))
+    w.start()
+    assert ready.wait(5)
+    w._stop_it.wait(.6)
+    w.stop()
+    w.join(3)
+    assert got == [None]

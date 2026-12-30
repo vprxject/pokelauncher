@@ -51,6 +51,15 @@ SUPPORTED = {
     "AbilitiesFollowEvolutions", "ChangeImpossibleEvolutions",
     "MovesetsMod", "StartWithGuaranteedMoves", "BlockBrokenMovesetMoves",
     "TmsHmsCompatibilityMod", "ShopItemsMod", "StaticPokemonMod",
+    "BattleStyleMode", "BattleStyleScope", "TrainerBuffScope",
+    "EvolutionsMod", "EvosSimilarStrength", "EvosSameTyping",
+    "RandomizeMovePowers", "RandomizeMoveAccuracies", "RandomizeMoveTypes", "FieldItemsMod",
+}
+# Valores de esos desplegables que aquí no existen
+NOT_SUPPORTED = {
+    "StartersMod": ("CUSTOM",), "StartersTypeMod": ("SINGLE_TYPE",),
+    "BattleStyleMode": ("TRIPLE_BATTLE", "ROTATION_BATTLE"),
+    "EvolutionsMod": ("RANDOM_EVERY_LEVEL",),
 }
 
 GRASS, FIRE, WATER = 11, 9, 10
@@ -64,10 +73,27 @@ FIXED_DAMAGE = {49, 82}
 FIRST_MOVES = [1, 40, 52, 55, 64, 71, 84, 98, 122, 141]
 KEEP_SHOP = set(DATA["tm_items"]) | {4, 17, 1230}       # MT/DT, Poké Ball y Poción
 
+IMPORTANT = set(DATA["important"])      # rivales, líderes, jefes del Team Yell y Macro Cosmos, Liga
+# Lo mismo por clase de entrenador: a los primeros combates de Paul no los trae la lista anterior
+BOSS_CLASSES = {*range(4, 9), *range(11, 16), *range(20, 31), 32, 74, 75, 183, 199, 200, *range(205, 223),
+                227, 228, 229, *range(250, 254)}
+FIRST_HOP = 188
+RAID_ALLIES = {184, 185}
+# Paul como compañero y sus rivales en combates múltiples: ahí el tipo de combate lo pone la historia
+MULTI = {156, 157, 158, 197, 198, 199, 223, 224, 225, 226, 227, 312, 313, 314}
+FIRST_BATTLES = 5                       # hasta este nivel, el jugador aún puede llevar un solo Pokémon
+
 SLOT = "BiB"
 STATIC_SHAPE = "QQBBBBBBBBiQB?iBiiIIbbbbbbbiiiii"
 GIFT_SHAPE = "iBBiBQ?iBiBBHBBQiiiBbbbbbbii"
 NEST = "iiiQB?QQVbb"
+WAZA = "II?BBBBBBbBBHBBBBbBHbbBBBBbbbBBBB" + "?" * 18
+STRUGGLE, MAX_MOVES = 165, range(757, 775)
+NEVER_MISS = 101
+# En el suelo, las bolas rojas llevan objetos y las amarillas, MT. Lo demás (objetos clave) no se toca
+RED_BALL = b"bin/field/model/unit_obj/unit_obj_itemred01/unit_obj_itemred01"
+TM_BALL = b"bin/field/model/unit_obj/unit_obj_itemyel01/unit_obj_itemyel01"
+SINGLE, DOUBLE = 0, 1                   # trainer_data, byte 2 (2 = combate múltiple: no se toca)
 
 
 class SwshError(Exception):
@@ -172,11 +198,15 @@ class Personal:
 
 
 class Randomizer:
-    def __init__(self, romfs: Path, title_id: str, seed: int, values: dict, say=print):
+    """`starts` = por dónde iba el azar al empezar cada paso de otra randomización (su `starts`). Con él, un paso
+    con las mismas opciones sale igual aunque se hayan tocado otras: así se edita un random ya creado."""
+
+    def __init__(self, romfs: Path, title_id: str, seed: int, values: dict, say=print, starts: dict | None = None):
         check(romfs)
         self.src = Path(romfs)
         self.letter = "k" if title_id.upper() == SWORD else "t"
         self.rng = random.Random(seed)
+        self.seed, self.starts, self._replay = seed, {}, starts
         self.v = values
         self.say = say
         self.out: dict[str, bytes] = {}
@@ -186,8 +216,18 @@ class Randomizer:
         self.evos = [bytearray(f.read_bytes()) for f in self.evo_files]
         self._families()
         self.learn = bytearray(self.read(LEARN))
+        self.trainer_files = _ordered(self.src / "bin/trainer/trainer_data")
         self._bags: dict = {}
         self._moves = None
+
+    def step(self, name: str):
+        """Empieza un paso: apunta el azar o, al editar, lo pone donde estaba la otra vez."""
+        if self._replay is None:
+            self.starts[name] = self.rng.getstate()
+        elif name in self._replay:
+            self.rng.setstate(self._replay[name])
+        else:                               # entonces no estaba: sale de la semilla
+            self.rng.seed(f"{self.seed}:{name}")
 
     def read(self, rel: str) -> bytes:
         return self.out.get(rel) or (self.src / rel).read_bytes()
@@ -270,17 +310,20 @@ class Randomizer:
     # --- pasos
     def run(self) -> dict[str, bytes]:
         for name, step in (
-                ("Estadísticas, tipos y habilidades", self.do_personal),
+                ("Datos de los movimientos", self.do_moves),
                 ("Evoluciones", self.do_evolutions),
+                ("Estadísticas, tipos y habilidades", self.do_personal),
                 ("Movimientos", self.do_learnsets),
                 ("Pokémon salvajes e incursiones", self.do_wild),
                 ("Iniciales y regalos", self.do_gifts),
                 ("Pokémon estáticos", self.do_static),
                 ("Entrenadores", self.do_trainers),
+                ("Objetos del suelo", self.do_field_items),
                 ("Tiendas", self.do_shops)):
-            before = len(self.out)
+            before = dict(self.out)
+            self.step(step.__name__)
             step()
-            if len(self.out) != before:
+            if self.out != before:
                 self.say(f"· {name}")
         if not self.out:
             raise SwshError("No hay ninguna opción activada que cambie este juego.")
@@ -296,6 +339,7 @@ class Randomizer:
         p, before = self.p, bytes(self.p.b)
         mode = self.v.get("BaseStatisticsMod")
         if self.on("BaseStatisticsMod"):
+            self.step("estadísticas")
             orders, shares = {}, {}
             for i, mum in self._follow(self.on("BaseStatsFollowEvolutions")):
                 stats = [p.u8(i, k) for k in range(6)]
@@ -313,6 +357,7 @@ class Randomizer:
                 for k, x in enumerate(new):
                     p.set8(i, k, x)
         if self.on("SpeciesTypesMod"):
+            self.step("tipos")
             got = {}
             follow = self.v["SpeciesTypesMod"] == "RANDOM_FOLLOW_EVOLUTIONS"
             for i, mum in self._follow(follow):
@@ -325,6 +370,7 @@ class Randomizer:
                 p.set8(i, 6, t[0])
                 p.set8(i, 7, t[1])
         if self.on("AbilitiesMod"):
+            self.step("habilidades")
             ban = set(SPECIAL_ABILITIES)
             if not self.v.get("AllowWonderGuard"):
                 ban.add(25)
@@ -347,6 +393,7 @@ class Randomizer:
                     p.set8(i, 8, max(p.u8(i, 8), 45 if i in LEGENDS else 100))
         mode = self.v.get("TmsHmsCompatibilityMod")
         if self.on("TmsHmsCompatibilityMod"):
+            self.step("MT")
             tms = self._tm_moves() if mode == "RANDOM_PREFER_TYPE" else {}
             for i in range(1, p.n):
                 if not p.bst(i):
@@ -369,6 +416,8 @@ class Randomizer:
                 for k, m in enumerate(lst) if m in moves}
 
     def do_evolutions(self):
+        if self.on("EvolutionsMod"):
+            self._random_evolutions()
         if not self.on("ChangeImpossibleEvolutions"):
             return
         for i, data in enumerate(self.evos):
@@ -384,13 +433,82 @@ class Randomizer:
             if bytes(data) != before:
                 self.out[f"bin/pml/evolution/{self.evo_files[i].name}"] = bytes(data)
 
+    def _random_evolutions(self):
+        """Cambia en qué evoluciona cada uno, no cuándo ni cómo. Nadie vuelve a sí mismo."""
+        pool = [s for s in self.species if s not in FIXED_BOSSES]
+        after: dict[int, set[int]] = {}
+
+        def reaches(a: int, b: int) -> bool:
+            seen, todo = set(), [a]
+            while todo:
+                x = todo.pop()
+                if x == b:
+                    return True
+                if x not in seen:
+                    seen.add(x)
+                    todo += after.get(x, ())
+            return False
+
+        owner = {}                          # fila de personal de una forma -> su especie
+        for s in self.species:
+            for f in range(1, self.p.u8(s, 0x20)):
+                owner[self.p.index(s, f)] = s
+        for i, data in enumerate(self.evos):
+            me = i if i <= MAX_SPECIES else owner.get(i, 0)
+            if i >= self.p.n or not self.p.bst(i) or not me:
+                continue
+            used: set[int] = set()
+            for off, _method, _arg, old, _form, _lv in list(self._evo_list(i)):
+                if old > MAX_SPECIES or not self.p.present(old):
+                    continue                # evolución de otro juego: no se puede ver aquí
+                only = [s for s in pool if not reaches(s, me)] or pool
+                sp = self.pick(old, only=[s for s in only if s != me], avoid=used,
+                               similar=self.on("EvosSimilarStrength"),
+                               types=self.p.types(i) if self.on("EvosSameTyping") else None)
+                used.add(sp)
+                after.setdefault(me, set()).add(sp)
+                struct.pack_into("<HB", data, off + 4, sp, 0)
+            if used:
+                self.out[f"bin/pml/evolution/{self.evo_files[i].name}"] = bytes(data)
+        self._families()
+
     # movimientos
+    def do_moves(self):
+        power, hit, kind = (self.on(k) for k in ("RandomizeMovePowers", "RandomizeMoveAccuracies",
+                                                 "RandomizeMoveTypes"))
+        if not (power or hit or kind):
+            return
+        for f in _ordered(self.src / "bin/pml/waza"):
+            fb = Flat(f.read_bytes())
+            root = fb.root()
+            mid, old = fb.get(root, 1, "I"), fb.get(root, 6, "B")
+            if not mid or mid == STRUGGLE or mid in MAX_MOVES or not fb.get(root, 2, "B"):
+                continue
+            new = {}
+            if power and old >= 10:
+                self.step(f"potencia {f.name}")
+                # Mismo reparto que en los demás juegos: casi todos entre 50 y 100
+                value = self.rng.randrange(50, 101, 5) if self.rng.random() < 2 / 3 else \
+                    self.rng.randrange(20, 151, 5)
+                hits = (fb.get(root, 10, "B") + fb.get(root, 11, "B")) / 2
+                new[6] = max(5, round(value / hits / 5) * 5) if hits > 1 else value
+            if hit and 5 <= fb.get(root, 7, "B") <= 100:
+                self.step(f"precisión {f.name}")
+                new[7] = self.rng.randrange(30, 101, 5)
+            if kind:
+                self.step(f"tipo {f.name}")
+                new[3] = self.rng.randrange(18)
+            if new:
+                fb.put(0, WAZA, new)
+                self.out[f"bin/pml/waza/{f.name}"] = bytes(fb.b)
+        self._moves = None
+
     def moves(self) -> dict[int, tuple[int, int, int]]:
         """{id: (tipo, categoría, potencia)} de los que se pueden usar en el juego."""
         if self._moves is None:
             self._moves = {}
             for f in _ordered(self.src / "bin/pml/waza"):
-                w = Flat(f.read_bytes())
+                w = Flat(self.read(f"bin/pml/waza/{f.name}"))
                 r = w.root()
                 mid = w.get(r, 1, "I")
                 if mid and w.get(r, 2, "B"):
@@ -606,6 +724,7 @@ class Randomizer:
             self._show_starters(got)
             self.starters = got
         if others:
+            self.step("regalos")
             for i, r in enumerate(refs):
                 old = fb.get(fb.deref(r), 9, "i")
                 if i in three or not old:
@@ -643,6 +762,61 @@ class Randomizer:
             self._free_pokemon(fb, r, STATIC_SHAPE, self.STATIC_IDX, sp, self.form(sp), False)
         self.out[STATIC] = bytes(fb.b)
 
+    def do_field_items(self):
+        """Mezcla lo que hay en las bolas del suelo y escondido. Solo salen objetos que ya están por
+        el suelo del juego, y las MT se reparten entre ellas para que no se pierda ninguna."""
+        if not self.on("FieldItemsMod"):
+            return
+        pack = GFPack(self.read(PLACEMENT))
+        files, red, tms, hidden = {}, [], [], []
+        for name in pack.table_names("AreaNameHashTable.tbl"):
+            name += ".bin"
+            if name not in pack:
+                continue
+            fb = files[name] = Flat(pack.read(name))
+            for ref in fb.refs(fb.root(), 0):
+                zone = fb.deref(ref)
+                for r in fb.refs(zone, 6):
+                    item = fb.child(fb.deref(r), 0)
+                    start, n = fb.vector(item, 2)
+                    ball = bytes(fb.b[start:start + n])
+                    where, amount = fb.vector(item, 6), fb.vector(item, 7)
+                    if where[1] and ball == TM_BALL:
+                        tms.append((fb, where[0], 0))
+                    elif where[1] and ball == RED_BALL:
+                        red.append((fb, where[0], amount[0] if amount[1] else 0))
+                for r in fb.refs(zone, 19):
+                    item = fb.child(fb.deref(r), 0)
+                    for chance in fb.refs(item, 2):
+                        t = fb.deref(chance)
+                        if fb.slot(t, 0):
+                            hidden.append((fb, fb.slot(t, 0), fb.slot(t, 2)))
+        if not red and not tms and not hidden:
+            raise SwshError("No encuentro los objetos del suelo en los datos del juego.")
+        for places in (tms, red, hidden):
+            self._swap_items(places, "SHUFFLE" if places is tms else self.v["FieldItemsMod"])
+        for name, fb in files.items():
+            pack.write(name, fb.b)
+        self.out[PLACEMENT] = pack.build()
+
+    def _swap_items(self, places: list, mode: str):
+        def u(fmt, fb, pos):
+            return struct.unpack_from(fmt, fb.b, pos)[0] if pos else 1
+        # Cada objeto va con su cantidad: 10 Poké Ball siguen siendo 10
+        now = [(u("<Q", fb, a), u("<I", fb, b)) for fb, a, b in places]
+        if mode == "SHUFFLE":
+            new = self.rng.sample(now, len(now))
+        else:
+            kinds = sorted(set(now))
+            new = [self.rng.choice(kinds) for _ in now]
+            if mode == "RANDOM_EVEN" and kinds:     # todos salen las mismas veces, una arriba o abajo
+                self.rng.shuffle(kinds)
+                new = self.rng.sample((kinds * (len(now) // len(kinds) + 1))[:len(now)], len(now))
+        for (fb, a, b), (item, amount) in zip(places, new):
+            struct.pack_into("<Q", fb.b, a, item)
+            if b:
+                struct.pack_into("<I", fb.b, b, amount)
+
     # entrenadores
     def _theme(self, team: list[int], boss: bool):
         mode = self.v["TrainersMod"]
@@ -657,18 +831,24 @@ class Randomizer:
         rand, pct = self.on("TrainersMod"), int(self.v.get("TrainersLevelModifier") or 0)
         evolve, better = self.on("TrainersEvolveTheirPokemon"), self.on("BetterBossTrainerMovesets")
         items = self.on("RandomizeHeldItemsForBossTrainerPokemon")
-        new_moves = self.on("MovesetsMod")
-        if not (rand or pct or evolve or better or items or new_moves):
+        new_moves = self.on("MovesetsMod") or self.on("EvolutionsMod") and evolve
+        style = self.v.get("BattleStyleMode") if self.on("BattleStyleMode") else ""
+        if not (rand or pct or evolve or better or items or new_moves or style):
             return
+        everyone = self.v.get("TrainerBuffScope") == "ALL"
         gmax = [s for s in GMAX if s in self.stage]
         for tid, path in enumerate(_ordered(self.src / "bin/trainer/trainer_poke")):
             data = bytearray(path.read_bytes())
             if not data or len(data) % 0x20:
                 continue
             before = bytes(data)
+            kind = self._class(tid)
+            boss = tid in IMPORTANT or kind in BOSS_CLASSES
+            if style and (boss or self.v.get("BattleStyleScope") != "BOSS"):
+                self._battle_style(tid, data, style)
+            buff = (boss or everyone) and kind != FIRST_HOP
             rows = [o for o in range(0, len(data), 0x20) if struct.unpack_from("<H", data, o + 12)[0]]
             team = [struct.unpack_from("<H", data, o + 12)[0] for o in rows]
-            boss = tid in set(DATA["important"])
             theme = self._theme(team, boss) if rand and team else None
             used: set[int] = set()
             for o, old in zip(rows, team):
@@ -700,14 +880,39 @@ class Randomizer:
                         sp, changed = self.rng.choice(nxt), True
                 used.add(sp)
                 struct.pack_into("<HHH", data, o + 10, level, sp, form)
-                if items and boss:
+                if items and buff:
                     struct.pack_into("<H", data, o + 16, self.rng.choice(DATA["held"]))
-                if changed or new_moves or (better and boss):
-                    four = self.level_moves(sp, form, level, better and boss)
+                if changed or new_moves or (better and buff):
+                    four = self.level_moves(sp, form, level, better and buff)
                     if any(four):
                         struct.pack_into("<4H", data, o + 18, *four)
             if bytes(data) != before:
                 self.out[f"bin/trainer/trainer_poke/{path.name}"] = bytes(data)
+
+    def _class(self, tid: int) -> int:
+        data = self.trainer_files[tid].read_bytes() if tid < len(self.trainer_files) else b""
+        return int.from_bytes(data[:2], "little")
+
+    def _battle_style(self, tid: int, team: bytearray, style: str):
+        """Individual o doble. Si pasa a doble con un solo Pokémon, se le da otro igual."""
+        if tid >= len(self.trainer_files) or tid in MULTI or self._class(tid) in (FIRST_HOP, *RAID_ALLIES):
+            return
+        path = self.trainer_files[tid]
+        info = bytearray(path.read_bytes())
+        rows = [o for o in range(0, len(team), 0x20) if struct.unpack_from("<H", team, o + 12)[0]]
+        if len(info) < 0x14 or info[2] not in (SINGLE, DOUBLE) or not rows:
+            return
+        # Los del principio, cuando aún puedes tener un solo Pokémon, se quedan como están
+        if max(struct.unpack_from("<H", team, o + 10)[0] for o in rows) <= FIRST_BATTLES:
+            return
+        info[2] = DOUBLE if style == "DOUBLE_BATTLE" else self.rng.choice((SINGLE, DOUBLE))
+        if info[2] == DOUBLE and len(rows) == 1:
+            twin = bytearray(team[rows[0]:rows[0] + 0x20])
+            twin[9] = 0                     # el Gigamax, solo el primero
+            team[rows[0] + 0x20:rows[0] + 0x20] = twin
+            info[3] += 1
+        if bytes(info) != path.read_bytes():
+            self.out[f"bin/trainer/trainer_data/{path.name}"] = bytes(info)
 
     def do_shops(self):
         if not self.on("ShopItemsMod"):
@@ -729,6 +934,43 @@ class Randomizer:
         for x, item in zip(places, goods):
             struct.pack_into("<I", fb.b, x, item)
         self.out[SHOP] = bytes(fb.b)
+
+
+def differences(romfs: Path, before: dict[str, bytes], after: dict[str, bytes]) -> dict[str, int]:
+    """Qué cambia entre dos randomizados del mismo juego: {parte: cuántos}, con los nombres del puente de Java."""
+    src, found = Path(romfs), {}
+
+    def add(part: str, n: int = 1):
+        if n:
+            found[part] = found.get(part, 0) + n
+    folders = {"bin/pml/evolution": "evolutions", "bin/pml/waza": "moves", "bin/trainer/trainer_data": "trainers",
+               "bin/trainer/trainer_poke": "trainers"}
+    files = {TABLES: "wild", STATIC: "statics", GIFT: "gifts", SHOP: "shops", PLACEMENT: "items"}
+    for rel in sorted({*before, *after}):
+        a, b = (x[rel] if rel in x else (src / rel).read_bytes() for x in (before, after))
+        if a == b:
+            continue
+        if rel == PERSONAL:
+            size = Personal.SIZE
+            rows = [(a[i:i + size], b[i:i + size]) for i in range(0, len(b), size)]
+            for part, start, end in (("stats", 0, 6), ("types", 6, 8), ("catch", 8, 9), ("abilities", 0x18, 0x1E),
+                                     ("tmcompat", 0x28, 0x38), ("tmcompat", 0x3C, 0x4C)):
+                add(part, sum(x[start:end] != y[start:end] for x, y in rows))
+        elif rel == LEARN:
+            add("learnsets", sum(a[i:i + 0x104] != b[i:i + 0x104] for i in range(0, len(b), 0x104)))
+        elif rel == PLACEMENT and GIFT in after:
+            # Los iniciales también están ahí, en la escena en la que los eliges: eso no son objetos del suelo
+            x, y = GFPack(a), GFPack(b)
+            add("items", sum(x.read(n) != y.read(n) for n in y.table_names("AreaNameHashTable.tbl")
+                             if n != "a_0101.bin" and n in y))
+        else:
+            add(files.get(rel) or folders.get(rel.rsplit("/", 1)[0]) or "other")
+    return found
+
+
+def read_pack(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as z:
+        return {n[len("romfs/"):]: z.read(n) for n in z.namelist() if n.startswith("romfs/")}
 
 
 def write_pack(out: Path, files: dict[str, bytes], title_id: str):

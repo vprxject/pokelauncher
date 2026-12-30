@@ -13,6 +13,7 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout, QMessageBox,
                                QVBoxLayout)
 
+from .. import graphics, switch_graphics
 from .. import logs, procs, switch, switch_find, swsh
 from ..pkhex import PKHeXError
 from . import theme
@@ -291,6 +292,7 @@ def prepare_launch(window, g) -> Path | None:
     if g.title_id:
         try:
             switch.no_update_prompt(exe)
+            switch.no_own_discord(exe, g.title_id)
             upd = switch.find_update(window.config["roms_dir"], g.title_id)
             if upd:
                 switch.use_update(exe, g.title_id, upd)
@@ -303,6 +305,15 @@ def prepare_launch(window, g) -> Path | None:
             logs.log.exception("Switch: no se pudo preparar Ryujinx")
             QMessageBox.critical(window, "No se pudo preparar Ryujinx", str(e))
             return None
+        try:
+            done = switch_graphics.apply(exe, g.title_id,
+                                         graphics.settings(window.config)["switch_level"])
+        except OSError:
+            logs.log.exception("Switch: no se pudieron poner los ajustes de imagen")
+            done = False
+        if not done:                             # se juega igual, con la imagen de antes
+            window.statusBar().showMessage("No he podido cambiar la imagen de Ryujinx: el juego se "
+                                           "abre como estaba.", 10000)
     return rom
 
 

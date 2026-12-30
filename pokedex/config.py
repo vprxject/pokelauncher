@@ -32,10 +32,13 @@ DEFAULTS = {
     "random_dir": str(DATA_DIR / "randomizadas"),
     "rando_presets": {},
     # Shaders y resolución (ver pokedex/graphics.py)
-    "graphics": {"gba_shader": "agb001", "ds_scale": 3, "3ds_scale": 3, "3ds_texture_filter": 0},
+    "graphics": {"gba_shader": "", "ds_scale": 3, "3ds_scale": 3, "3ds_texture_filter": 0,
+                 "switch_level": "ryujinx"},
+    "discord": True,                # enseñar en Discord a qué juegas (ver pokedex/discord.py)
     # Qué hacer con la ventana de Radmin VPN al cerrar el launcher:
     # "si_lo_abri" (solo si la abrió el launcher), "siempre" o "dejar"
     "radmin_al_salir": "si_lo_abri",
+    "acceso_directo": "",           # carpeta del launcher para la que se ofreció, o "no"
     "online_modo": "preguntar",     # sala de 3DS: "preguntar", "iroh" (automática), "radmin" o "router"
     "online_puerto": {},            # puerto abierto en el router (para cerrarlo si algo falla)
     "online_manual": {},           # regla que has abierto tú en el router: {"ip": ..., "port": ...}

@@ -101,7 +101,11 @@ def test_level_evolution_and_fall():
     s.take(snap_of(mons=[a, b]))                          # lo dejas en el PC: ya no ocupa hueco
     assert len(run.s["equipo"]) == 2 and len(run.s["cementerio"]) == 1
     s.take(snap_of(mons=[a, b, c]))
-    assert len(run.s["equipo"]) == 2                      # y si lo sacas, no resucita
+    back = run.s["equipo"][2]                             # y si lo sacas, sale, pero no resucita
+    assert back["estado"]["valor"] == "caido" and run.lives == 4 and len(run.s["cementerio"]) == 1
+    run.apply({"tipo": "quita", "pokemon": back["id"]})
+    s.take(snap_of(mons=[a, b, c]))
+    assert len(run.s["equipo"]) == 2                      # si lo quitas tú, no vuelve a salir
 
 
 def test_nothing_new_changes_nothing():

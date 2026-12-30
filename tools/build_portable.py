@@ -38,7 +38,7 @@ from pokedex import __version__  # noqa: E402
 
 # Lo que va del repositorio a la portable
 REPO_ITEMS = [
-    "main.py", "pokedex", "iniciar.bat", "instalar.bat", "requirements.txt",
+    "Abrir PokeLauncher.bat", "main.py", "pokedex", "requirements.txt",
     "README.md", "CHANGELOG.md", "THIRD_PARTY.md", "LICENSE", "LICENSES", "GUIA_COMBATE_ONLINE.txt",
     "ROMs/LEEME.txt", "docs", "tools/pokebridge", "tools/pokepuente",
 ]

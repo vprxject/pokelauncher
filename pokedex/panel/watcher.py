@@ -18,6 +18,7 @@ from .pkm67 import Snapshot
 
 TICK = 0.25                     # cada cuánto se mira el equipo
 SAVE_EVERY = 1.0
+PATIENCE = 12.0                 # s sin saber nada antes de decir que hace falta guardar
 QUIET = 1.0                     # s que lleva sin cambiar el archivo antes de leerlo
 
 
@@ -71,7 +72,8 @@ class SaveFile:
 
 
 class Watcher(threading.Thread):
-    """`tell(snapshot)` se llama desde este hilo: quien lo reciba tiene que pasarlo al de Qt."""
+    """`tell(snapshot)` se llama desde este hilo: quien lo reciba tiene que pasarlo al de Qt.
+    Con None avisa, una sola vez, de que aún no hay partida guardada ni se ve el equipo."""
 
     def __init__(self, key: str, pid: int, places: list[Path], tell, spot=None, refs=()):
         super().__init__(daemon=True, name="lector del panel")
@@ -122,7 +124,7 @@ class Watcher(threading.Thread):
         if party:
             party.refs, party.known = set(self.refs), set(self.refs)
         next_save = next_scan = 0.0
-        last = None
+        last, waiting = None, time.monotonic() + PATIENCE
         while not self._stop_it.is_set():
             now = time.monotonic()
             if now >= next_save:
@@ -137,7 +139,7 @@ class Watcher(threading.Thread):
                     if now_live:                     # lo del juego abierto es más nuevo
                         snap.party, snap.done = now_live.party, now_live.done or snap.done
                     self.tell(snap)
-                    last = None
+                    last = waiting = None
             if party and (now >= next_scan or getattr(party, "hurry", False)):
                 rest = party.scan(lambda: self._stop_it.wait(0.004))
                 next_scan = time.monotonic() + rest
@@ -146,8 +148,11 @@ class Watcher(threading.Thread):
             self.party = snap.party if self.live else []
             if snap and (snap.party, snap.done, snap.boxes) != last:
                 last = (snap.party, snap.done, snap.boxes)
-                self.spot = party.spot
+                self.spot, waiting = party.spot, None
                 self.tell(snap)
+            if waiting and now >= waiting:
+                waiting = None
+                self.tell(None)
             if party:
                 for line in party.log:
                     log.info("Panel: %s", line)

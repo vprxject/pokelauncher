@@ -3,7 +3,8 @@
 Dónde guarda cada emulador (por defecto):
 - mGBA / melonDS  -> junto a la ROM, mismo nombre: Juego.sav (+ estados .ss0-.ss9 / .ml0-.ml9)
 - Azahar (3DS)    -> <usuario Azahar>/sdmc/Nintendo 3DS/000…/000…/title/00040000/<id>/data/
-- Switch          -> depende del emulador: se elige la carpeta a mano en cada juego.
+- Switch          -> <datos de Ryujinx>/bis/user/save/<número>/, si solo hay una del juego. Con varios
+                     usuarios u otro emulador, se elige la carpeta a mano.
 Cualquier juego puede tener una carpeta de partida personalizada (save_dir).
 
 Cada copia es un .zip con un manifest.json que recuerda las rutas originales. Al restaurar
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import switch
 from .catalog import EXTENSIONS
 from .config import Config, expand
 from .romscan import Game
@@ -48,7 +50,27 @@ def save_paths(game: Game, config: Config) -> list[Path]:
         # Solo data/: en content/ está el juego instalado (GB) y no hay que copiarlo
         return [base / "title" / tid[:8].lower() / tid[8:].lower() / "data"]
 
+    if game.platform == "switch":
+        found = switch_saves(game, config)
+        return found if len(found) == 1 else []         # con varias no se adivina cuál es
+
     return []
+
+
+def switch_saves(game: Game, config: Config) -> list[Path]:
+    """Las partidas de este juego en Ryujinx, una por usuario."""
+    exe = switch.ryujinx_exe(config)
+    title = game.title_id or (game.entry.title_ids[0] if game.entry and game.entry.title_ids else "")
+    return switch.own_saves(exe, title) if exe and title else []
+
+
+def shares_save(game: Game) -> bool:
+    """¿El juego original y sus versiones randomizadas usan la misma partida?"""
+    return game.platform in ("3ds", "switch")
+
+
+def same_save(a: Game, b: Game, config: Config) -> bool:
+    return a.id == b.id or bool(set(save_paths(a, config)) & set(save_paths(b, config)))
 
 
 def glob_escape(text: str) -> str:
@@ -56,7 +78,15 @@ def glob_escape(text: str) -> str:
 
 
 def existing_save_paths(game: Game, config: Config) -> list[Path]:
-    return [p for p in save_paths(game, config) if p.exists()]
+    found = [p for p in save_paths(game, config) if p.exists()]
+    if game.platform == "switch" and not config.game(game.id).get("save_dir"):
+        # Ryujinx crea la carpeta al abrir el juego, antes de que guardes nada
+        found = [p for p in found if _played(p)]
+    return found
+
+
+def _played(folder: Path) -> bool:
+    return any(f.is_file() for sub in ("0", "1") for f in (folder / sub).rglob("*"))
 
 
 # --- copias --------------------------------------------------------------
@@ -81,6 +111,7 @@ REASONS = {
     "pre-restaurar": "Antes de restaurar",
     "ruleta": "Antes de la ruleta",
     "pkhex": "Antes de PKHeX",
+    "editar": "Antes de editar la ROM",
 }
 
 
@@ -178,8 +209,26 @@ class RestoreError(Exception):
 DAMAGED = "Esta copia está dañada y no se puede usar. Prueba con otra de la lista."
 
 
-def _destination(entry: dict, game: Game, config: Config) -> Path:
+def _switch_destination(entry: dict, game: Game, config: Config, zf: zipfile.ZipFile) -> Path:
+    """Solo donde se sabe que va la partida: ni a la de otro juego ni a otra altura de la carpeta."""
+    now = save_paths(game, config)
+    if not now:
+        raise RestoreError("No sé cuál es la partida de este juego. Ábrelo y guarda una vez, o elige su "
+                           "carpeta en ⋯ › Elegir carpeta de partida, y vuelve a restaurar.")
+    dest = now[0]
+    of_copy = switch.save_owner(lambda name: zf.read(f"files/{entry['index']}/{name}"))
+    of_now = switch.save_owner(lambda name: (dest / name).read_bytes())
+    if of_copy[:8] != of_now[:8] and dest.is_dir() and any(dest.iterdir()):
+        raise RestoreError("Esta copia se hizo con otra carpeta de partida:\n"
+                           f"{entry['path']}\n\nPara usarla, elige antes una carpeta como esa en "
+                           "⋯ › Elegir carpeta de partida.")
+    return dest
+
+
+def _destination(entry: dict, game: Game, config: Config, zf: zipfile.ZipFile) -> Path:
     """Dónde va hoy este archivo o carpeta de la copia (la ruta guardada puede ser antigua)."""
+    if game.platform == "switch" and entry["type"] == "dir":
+        return _switch_destination(entry, game, config, zf)
     original = Path(entry["path"])
     name = re.split(r"[\\/]", entry["path"])[-1]
     custom = config.game(game.id).get("save_dir")
@@ -262,11 +311,17 @@ def restore_backup(game: Game, config: Config, backup: Path) -> Path | None:
                 if not entries:
                     raise RestoreError(DAMAGED)
                 for entry in entries:
-                    dest = _destination(entry, game, config)
+                    dest = _destination(entry, game, config, zf)
                     tmp = dest.with_name(dest.name + ".restaurando")
                     _remove(tmp)
                     ready.append((tmp, dest))
                     _unpack(zf, entry, tmp)
+                    if game.platform == "switch" and switch.save_owner(
+                            lambda name: (dest / name).read_bytes()):
+                        for name in switch.EXTRA:        # de qué usuario es lo dice este Ryujinx
+                            _remove(tmp / name)
+                            if (dest / name).is_file():
+                                shutil.copy2(dest / name, tmp / name)
         except (zipfile.BadZipFile, zlib.error, EOFError, KeyError, ValueError, TypeError,
                 NotImplementedError) as e:
             raise RestoreError(DAMAGED) from e

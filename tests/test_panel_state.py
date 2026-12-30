@@ -298,3 +298,82 @@ def test_games_data():
         caps = [g["limite"] for g in games.gyms(key)]
         assert len(caps) == 9 and caps == sorted(caps)
     assert len(games.gyms("inventado")) == 8 and games.blank_gyms(40).__len__() == 16
+
+
+# --- los límites siguen los niveles del randomizado
+SWORD = [20, 24, 27, 36, 38, 42, 46, 48, 65]
+
+
+def rom(key, percent=None, **kw):
+    e = BY_KEY[key]
+    values = {} if percent is None else {"TrainersLevelModifier": percent}
+    return types.SimpleNamespace(id=f"rnd-{key}", title=e.title, platform=e.platform, entry=e,
+                                 randomized=True, rando={"values": values}, **kw)
+
+
+def caps(run):
+    return [g["limite"] for g in run.s["gimnasios"]]
+
+
+def test_levels_round_like_each_randomizer():
+    from pokedex import swsh
+    scale = next(v.scale for v in vars(swsh).values() if isinstance(v, type) and hasattr(v, "scale"))
+    for pct in range(-50, 101):
+        for level in range(1, 101):
+            assert games.trainer_level("sword", level, pct) == scale(level, pct)
+    assert games.trainer_level("sword", 24, 20) == 28 and games.trainer_level("firered", 24, 20) == 29
+    assert games.trainer_level("x", 21, 50) == 32                             # los medios, hacia arriba
+    assert games.trainer_level("x", 68, 100) == 100 and games.trainer_level("x", 1, -50) == 1
+
+
+def test_totems_keep_their_level_and_caps_never_go_down():
+    plain, more = games.gyms("sun"), games.gyms("sun", 20)
+    for pct in (-50, -20, 20, 50, 100):
+        levels = [g["limite"] for g in games.gyms("sun", pct)]
+        assert levels == sorted(levels)
+    assert plain[0]["tipo"] == "prueba" and more[0]["limite"] == plain[0]["limite"]
+    assert plain[1]["limite"] == 15 and more[1]["limite"] == 18
+    assert [g["limite"] for g in games.gyms("sun")] == [g["limite"] for g in plain]   # no se tocan
+
+
+@pytest.mark.parametrize("rando", [{}, None, {"values": None}, {"values": {"TrainersLevelModifier": "x"}},
+                                   {"values": {"TrainersLevelModifier": None}}, []])
+def test_unknown_percent_is_zero(rando):
+    game = rom("sword")
+    game.rando = rando
+    assert games.percent_of(game) == 0
+
+
+def test_new_run_and_next_try_carry_the_levels(disk):
+    config, _ = disk
+    run, _ = store.active(config, rom("sword", 20))
+    assert caps(run) == [24, 28, 32, 43, 45, 50, 55, 57, 78] and run.cap == 24
+    run.s["gimnasios"][0]["limite"] = 22
+    again = store.next_try(run)
+    again.follow_levels(20)
+    assert caps(again)[:2] == [22, 28]
+
+
+def test_old_run_catches_up_but_what_you_changed_stays(disk):
+    config, _ = disk
+    run, _ = store.active(config, rom("sword"))
+    del run.s["limite"]["niveles"]                       # como las guardaba la 1.9.8
+    run.s["gimnasios"][1]["limite"] = 30
+    run.s["gimnasios"][0]["conseguido"] = state.fact(True)
+    run._store()
+    run, _ = reopen(config, rom("sword", 20))
+    assert caps(run) == [24, 30, 32, 43, 45, 50, 55, 57, 78]
+    assert run.s["gimnasios"][0]["conseguido"]["valor"] and not run.can_undo
+    run.s["gimnasios"][2]["limite"] = SWORD[2]           # a propósito, el del juego original
+    run._store()
+    run, _ = reopen(config, rom("sword", 20))
+    assert caps(run)[2] == SWORD[2]
+
+
+def test_own_list_is_left_alone(disk):
+    config, _ = disk
+    run, _ = store.active(config, rom("sword"))
+    run.s["gimnasios"] = [{**state.new_gym(g), "limite": 20} for g in games.blank_gyms(8)]
+    run._store()
+    run, _ = reopen(config, rom("sword", 50))
+    assert caps(run) == [20] * 8

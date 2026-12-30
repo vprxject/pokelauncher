@@ -10,7 +10,7 @@ incluye además estos programas, sin modificar, cada uno con su licencia:
 | Azahar | 2126.2 | GPL-2.0 | https://github.com/azahar-emu/azahar/tree/2126.2 |
 | Ryujinx (Ryubing, canary) | 1.3.163 | MIT | https://github.com/Ryubing/Ryujinx |
 | pkNX (formatos, listas y lógica del randomizer de Espada/Escudo, reescritos en Python) | 3bc649e | GPL-3.0 | https://github.com/kwsch/pkNX/tree/3bc649e |
-| Universal Pokémon Randomizer FVX | 1.6.3 | GPL-3.0 | https://github.com/upr-fvx/universal-pokemon-randomizer-fvx/tree/vFVX1.6.3 |
+| Universal Pokémon Randomizer FVX | 1.6.4 | GPL-3.0 | https://github.com/upr-fvx/universal-pokemon-randomizer-fvx/tree/vFVX1.6.4 |
 | Java Runtime (incluido en UPR FVX) | 25.0.2 | GPL-2.0 con Classpath Exception | https://openjdk.org |
 | Python (paquete embebible) | 3.12.10 | PSF License | https://www.python.org |
 | PySide6 / Shiboken6 (Qt for Python) | 6.12.1 | LGPL-3.0 | https://code.qt.io/cgit/pyside/pyside-setup.git |

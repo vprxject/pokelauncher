@@ -94,9 +94,24 @@ def button(p: QPainter, r: QRectF, label: str, kind: str = "", hover: bool = Fal
 
 
 # --- vidas ------------------------------------------------------------------------------------
+def _burning(t: float, n: int) -> QPainterPath:
+    """La llama en el segundo `t`: la base quieta, y ondas que suben hasta la punta. Cada `n`, a su aire.
+
+    Las cuentas son vueltas enteras cada 12 s, como el fondo: así tampoco salta."""
+    path = icons.flame_path()
+    b, w = path.boundingRect(), 2 * math.pi * t / 12
+    tall = 1 + .06 * math.sin(w * 17 + n * 2.1) + .04 * math.sin(w * 29 + n * 1.3)
+    for i in range(path.elementCount()):
+        e = path.elementAt(i)
+        up = (b.bottom() - e.y) / b.height()                 # 0 en la base, 1 en la punta
+        push = 7.5 * math.sin(w * 13 - up * 2.6 + n * 1.7) + 3.5 * math.sin(w * 31 - up * 5 + n * 2.9)
+        path.setElementPositionAt(i, e.x + push * up ** 1.7, b.bottom() - (b.bottom() - e.y) * (1 + (tall - 1) * up))
+    return path
+
+
 def flame(p: QPainter, x: float, y: float, h: float, on: bool, color: str = theme.LIVE,
-          back: str = theme.SURFACE, scale: float = 1.0):
-    """Una vida. Perdida: solo el contorno, cortado en diagonal."""
+          back: str = theme.SURFACE, scale: float = 1.0, t: float | None = None, n: int = 0):
+    """Una vida. Perdida: solo el contorno, cortado en diagonal. Con `t`, arde; sin él, quieta."""
     path = icons.flame_path()
     b = path.boundingRect()
     k = h / b.height()
@@ -107,7 +122,7 @@ def flame(p: QPainter, x: float, y: float, h: float, on: bool, color: str = them
     if on:
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(color))
-        p.drawPath(path)
+        p.drawPath(path if t is None else _burning(t, n))
     else:
         a, z = QPointF(b.right() + 4, b.y() + 8), QPointF(b.x() - 4, b.bottom() - 8)
         p.setBrush(Qt.NoBrush)

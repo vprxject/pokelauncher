@@ -258,6 +258,39 @@ def test_sheets(app):
     assert orders == [("retry", None)]
 
 
+def test_volume(monkeypatch):
+    import wave
+    from pokedex.panel import sonidos
+    heard = []
+    monkeypatch.setattr(sonidos, "play", lambda kind, volume=100: heard.append(volume))
+    v = view_of("normal", (320, 900))
+    asked = []
+    v.order.connect(lambda what, value: asked.append((what, value)))
+    v._asked("menu", "")
+    bar = v.sheet.volume
+    assert bar.value() == 100 and bar.isEnabled()
+    bar.setSliderDown(True)
+    for x in (80, 60, 40):
+        bar.setValue(x)
+    assert not asked and not heard                           # arrastrando no suena ni se guarda
+    bar.setSliderDown(False)
+    assert asked == [("volume", 40)] and heard == [40]
+    v._sound("cae")
+    v._order("volume", 0)
+    assert heard == [40, 40]                                 # a cero no hay muestra
+    v._order("sound", False)
+    v._sound("cae")
+    assert heard == [40, 40]
+    # la copia floja: igual de larga y con menos fuerza
+    def peak(f):
+        with wave.open(f, "rb") as w:
+            return w.getnframes(), max(map(abs, memoryview(w.readframes(w.getnframes())).cast("h")))
+    import io
+    full, half = peak(str(sonidos.path("nivel"))), peak(io.BytesIO(sonidos.softer("nivel", 50)))
+    assert half[0] == full[0] and abs(half[1] - full[1] / 4) <= 1
+    assert [sonidos.level(x) for x in (None, "x", float("nan"), -5, 250, 30)] == [100, 100, 100, 0, 100, 30]
+
+
 def test_unknown_pokemon_of_a_hack():
     v = view_of("vacio")
     v._asked("anadir", "")
@@ -332,6 +365,42 @@ def test_setup_dialog(game):
     assert d2.run.s["gimnasios"] == [] and d2.run.cap == 0
 
 
+def test_setup_offers_the_levels_of_the_random_rom(game):
+    from pokedex.ui.panel_setup import PanelSetupDialog
+    g, config = game
+    assert PanelSetupDialog(g, config).how.findData("rom") < 0
+    g.id, g.randomized, g.rando = "rnd-rojo", True, {"values": {"TrainersLevelModifier": 20}}
+    d = PanelSetupDialog(g, config)
+    column = lambda: [int("".join(filter(str.isdigit, d.table.item(i, 3).text()))) for i in range(3)]
+    assert column() == [17, 25, 29] and "+20 %" in d.how.itemText(d.how.findData("rom"))
+    d.how.setCurrentIndex(d.how.findData("juego"))
+    d._gyms_changed()
+    assert column() == [14, 21, 24]
+    d.save()
+    assert PanelSetupDialog(g, config).run.cap == 14            # lo elegiste tú: se queda
+    d.how.setCurrentIndex(d.how.findData("rom"))
+    d._gyms_changed()
+    assert column() == [17, 25, 29]
+
+
+def test_saving_the_setup_does_not_freeze_the_limits(game):
+    """Entrar en la configuración y guardar sin tocar los límites no los deja puestos a mano."""
+    from pokedex.ui.panel_setup import PanelSetupDialog
+    g, config = game
+    g.randomized, g.rando = True, {"values": {}}                 # como la versión que no los seguía
+    d = PanelSetupDialog(g, config)
+    d.total.setValue(20)
+    d.save()
+    del d.run.s["limite"]["niveles"]
+    d.run._store()
+    store._open.clear()
+    g.rando = {"values": {"TrainersLevelModifier": 20}}
+    d = PanelSetupDialog(g, config)
+    assert d.run.cap == 17
+    d.save()
+    assert store.active(config, g)[0].cap == 17
+
+
 def test_session_failures_only_close_the_panel(game, monkeypatch):
     """Un fallo del panel lo cierra a él, sin levantar excepciones hacia el launcher."""
     from pokedex.panel import winapi
@@ -374,7 +443,7 @@ def test_session_orders_are_remembered(game, monkeypatch):
 
 # --- el panel que se rellena solo
 @pytest.mark.parametrize("size", [(435, 900), (320, 520), (480, 570)])
-@pytest.mark.parametrize("how", ["directo", "guardado", "otra", "espera", ""])
+@pytest.mark.parametrize("how", ["directo", "guardado", "otra", "espera", "nueva", ""])
 def test_reading_state_is_drawn_and_answers(size, how):
     v = PanelView(simulator.demo("normal"), dict(store.DEFAULTS))
     v.resize(*size)

@@ -9,6 +9,9 @@ Se adapta al sitio: con poca altura las medallas se juntan y el equipo pasa a do
 Cuando pasa algo hay un «momento» animado (panel_moments.py), de uno en uno. Para no quitarle
 fuerza al juego, mientras dura solo se repinta su trozo: lo demás sale de una foto (`_photo`), y
 cuanto más le cueste al ordenador pintar, menos imágenes por segundo.
+
+El «fondo animado» (el del diseño y las llamas) va aparte y sin prisa: tres capas, el fondo quieto,
+lo que se mueve y una foto de los bloques (`_front`), y solo se repinta donde algo se mueve.
 """
 from __future__ import annotations
 
@@ -16,13 +19,14 @@ import math
 import time
 from typing import Callable, NamedTuple
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QPolygonF, QRegion
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from ..logs import log
 from ..panel import games, store
 from ..panel.state import ALIVE, FAINTED, FALLEN, KINDS, TEAM_MAX, Run, name_of
+from . import panel_designs, panel_styles
 from . import panel_draw as d
 from . import panel_moments as M
 from . import theme as T
@@ -35,6 +39,9 @@ LOW = 700             # por debajo de esta altura, todo más junto
 ROW_MIN, ROW_MAX = 54, 96
 GRAVES_SHOWN = 4
 FRAME_MS, FRAME_MAX = 16, 60     # entre imagen e imagen de una animación
+GLASS = .78           # con un diseño puesto, cuánto tapan los bloques: detrás se ve la imagen
+CALM_MS, CALM_MAX = 45, 125      # lo mismo, con el fondo animado: de 22 a 8 por segundo
+CALM_SHARE = 9        # cada imagen del fondo, como mucho una parte de estas del tiempo
 LIVES_SHOWN = 30      # con más, las llamas se salen por el borde
 
 
@@ -59,7 +66,11 @@ class Board(QWidget):
         self.hover = ""
         self._mouse: QPointF | None = None
         self._images: dict[str, QPixmap | None] = {}
-        self.reading = ""                    # "", "guardado", "directo", "otra" o "espera"
+        self.design = ""                     # el diseño de fondo; vacío, el de siempre
+        self.prize = ""                      # el que acabas de desbloquear, para decirlo con la Liga
+        self._style: dict | None = None      # cómo es, según estilos.json
+        self._back: tuple = ()               # el fondo ya pintado: (de qué, Scene)
+        self.reading = ""                    # "", "guardado", "directo", "otra", "espera" o "nueva"
         self._export = ("", True, "")        # qué ha pasado al exportar: texto, si ha ido bien y detalle
         self._export_clock = QTimer(self, singleShot=True, interval=6000)
         self._export_clock.timeout.connect(lambda: self.set_export(""))
@@ -76,12 +87,25 @@ class Board(QWidget):
         self._numbers: dict[str, QPointF] = {}
         self._clock = QTimer(self, timerType=Qt.PreciseTimer)
         self._clock.timeout.connect(self._tick)
+        self.live, self.covered = True, False     # «Fondo animado», y si hay una hoja encima
+        self._now = 0.0                      # segundo del bucle del fondo
+        self._front: QPixmap | None = None   # los bloques, sin fondo ni llamas
+        self._shade: QPixmap | None = None   # dónde hay bloques y cuánto rebajan lo de debajo
+        self._caps: QPainter | None = None
+        self._apart = False                  # pintando esa foto: las llamas se guardan en _fires
+        self._fires: list = []               # (sitio, cómo se pinta)
+        self._dirty = QRegion()              # lo que ocupaba lo que se mueve en la última imagen
+        self._calm_cost = self._calm_late = self._calm_last = 0.0
+        self._calm = QTimer(self, interval=CALM_MS)
+        self._calm.timeout.connect(self._breathe)
+        self.setAttribute(Qt.WA_OpaquePaintEvent)      # lo pinta todo: que no se borre antes
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setAttribute(Qt.WA_AlwaysShowToolTips)
         self._seen = M.facts(run)
         run.listeners.append(self._changed)
         SpriteCache.get().loaded.connect(self._sprite_ready)
+        panel_designs.DesignCache.get().loaded.connect(self._design_ready)
 
     def set_run(self, run: Run):
         self.detach()
@@ -91,6 +115,133 @@ class Board(QWidget):
         self._quiet()
         self._images.clear()
         self.update()
+
+    def set_design(self, design: str):
+        self.design, self._back, self._style = design, (), panel_styles.style(design)
+        self.update()
+
+    def _design_ready(self, design: str):
+        if design == self.design:
+            self._back = ()
+            self.update()
+
+    def _backdrop(self, p: QPainter):
+        """El fondo del diseño, guardado a su tamaño: se repinta con cada movimiento del ratón."""
+        scene = self._scene()
+        p.drawPixmap(QPointF(0, 0), scene.pix)
+        if self._alive():
+            scene.paint(p, self._now)
+
+    def _scene(self) -> panel_styles.Scene:
+        what = (self.design, self.width(), self.height(), self.devicePixelRatioF(), not self._alive())
+        if not self._back or self._back[0] != what:
+            self._back = (what, panel_designs.scene(*what))
+        return self._back[1]
+
+    def _pane(self, p: QPainter, shape: QPolygonF | QRectF, color: str, line: str | None = None):
+        """El fondo de un bloque; sin color, el de un hueco: con un diseño detrás hace falta, o no se lee.
+
+        Debajo, lo que brilla del diseño se rebaja al «tope» de su estilo: así el texto siempre contrasta."""
+        if isinstance(shape, QRectF):
+            shape = QPolygonF(shape)
+        if self._style:
+            q = self._caps if self._apart else p
+            q.save()
+            q.setCompositionMode(QPainter.CompositionMode_Darken)
+            d.poly(q, shape, self._style["tope"])
+            q.restore()
+        fill = self._see(color or T.BG, not color) if color or self.design else None
+        d.poly(p, shape, fill, line, 1.4)
+
+    def _faint(self) -> str:
+        """La tinta más tenue, que con un diseño detrás no puede serlo tanto."""
+        return T.MUTED if self._style else T.FAINT
+
+    def _see(self, color: str, empty: bool = False) -> str:
+        """El color de un bloque: con un diseño puesto, teñido y dejando ver algo del fondo."""
+        if not self.design:
+            return color
+        if not self._style:
+            return panel_designs.glass(color, GLASS)
+        return panel_designs.glass(self._solid(color, .6), self._style["opacidad"] - .12 * empty)
+
+    def _solid(self, color: str, much: float = .4) -> str:
+        """El mismo color, teñido con el del juego."""
+        return T.mix(color, self._style["bloque"], much) if self._style else color
+
+    # --- fondo animado
+    def _alive(self) -> bool:
+        return self.live and self.animate and not self.strip
+
+    def _breathe(self):
+        """Una imagen del fondo animado. En un momento se queda quieto: manda la animación."""
+        now = time.perf_counter()
+        gone, self._calm_last = (now - self._calm_last) * 1000, now
+        if not self._alive() or self.covered or not self.isVisible() or self.window().isMinimized():
+            self._calm.stop()
+            return
+        if self.moment or self._front is None:
+            return
+        late = max(0.0, gone - self._calm.interval())        # el ordenador no llega: que respire
+        self._calm_late = .8 * self._calm_late + .2 * min(late, 200)
+        self._now = (self._now + min(gone, 200) / 1000) % panel_styles.LOOP
+        self._calm.setInterval(int(max(CALM_MS, min(
+            CALM_MAX, max(self._calm_cost * CALM_SHARE, CALM_MS + 2 * (self._calm_late - 20))))))
+        was, self._dirty = self._dirty, self._moving()
+        super().update(self._dirty + was)
+
+    def _moving(self) -> QRegion:
+        out = self._scene().region(self._now) if self.design else QRegion()
+        for rect, _ in self._fires:
+            out += rect.toAlignedRect()
+        return out
+
+    def _start_calm(self):
+        if not self._calm.isActive() and self._alive() and not self.covered and self.isVisible():
+            self._calm_last = time.perf_counter()
+            self._calm.start()
+
+    def _layers(self, p: QPainter):
+        """El tablero con el fondo animado: fondo, luces, bloques y llamas."""
+        k = self.devicePixelRatioF()
+        size = QSize(max(1, round(self.width() * k)), max(1, round(self.height() * k)))
+        if self._front is None or self._front.size() != size:
+            pix = QPixmap(size)
+            pix.setDevicePixelRatio(k)
+            if self.design:
+                pix.fill(Qt.transparent)
+            self.zones, self._still, self._fires, self._apart = [], False, [], True
+            shade = None
+            if self._style:
+                shade = QPixmap(size)
+                shade.setDevicePixelRatio(k)
+                shade.fill(QColor("#FFFFFF"))
+                self._caps = QPainter(shade)
+                self._hints(self._caps)
+            q = QPainter(pix)
+            self._hints(q)
+            try:
+                self._all(q)
+            finally:
+                q.end()
+                if self._caps:
+                    self._caps.end()
+                self._apart, self._caps = False, None
+            self._front, self._shade = pix, shade
+        if self.design:
+            self._backdrop(p)
+        if self._shade:
+            p.setCompositionMode(QPainter.CompositionMode_Darken)
+            p.drawPixmap(QPointF(0, 0), self._shade)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        p.drawPixmap(QPointF(0, 0), self._front)
+        self._still = True
+        for _, paint in self._fires:
+            paint(p)
+        self._still = False
+
+    def _flame(self, p, *a, n=0, **k):
+        d.flame(p, *a, t=self._now if self._alive() else None, n=n, **k)
 
     def set_reading(self, how: str):
         if how != self.reading:
@@ -114,6 +265,8 @@ class Board(QWidget):
             return "¿Has empezado otra partida?", self._ask("otra")
         if self.reading == "espera":
             return "Empieza partida nueva en el juego", self._ask("otra")
+        if self.reading == "nueva" and not self.run.s["equipo"]:
+            return "¿No sale tu equipo? Guarda una vez", None
         return "", None
 
     def detach(self):
@@ -127,7 +280,7 @@ class Board(QWidget):
     def update(self, *where):
         """Sin decir dónde, es que ha cambiado algo: la foto ya no vale."""
         if not where:
-            self._photo = None
+            self._photo = self._front = None
         super().update(*where)
 
     # --- momentos: una animación corta, dentro del panel --------------------------------------
@@ -294,11 +447,15 @@ class Board(QWidget):
     # --- pintar -------------------------------------------------------------------------------
     def paintEvent(self, _):
         began = time.perf_counter()
+        calm = self._front is not None and not self.moment
         p = QPainter(self)
         self._hints(p)
         try:
             if self.moment and not self.strip:
                 self._live(p)
+            elif self._alive():
+                self._layers(p)
+                self._start_calm()
             else:
                 self.zones, self._still = [], False
                 self._all(p)
@@ -307,7 +464,11 @@ class Board(QWidget):
         except Exception:                               # noqa: BLE001 - un fallo al pintar no tumba nada
             log.exception("Panel: no se ha podido pintar")
             self._quiet()
-        self._cost = .7 * self._cost + .3 * (time.perf_counter() - began) * 1000
+        cost = (time.perf_counter() - began) * 1000
+        if calm:
+            self._calm_cost = .8 * self._calm_cost + .2 * cost
+        else:
+            self._cost = .7 * self._cost + .3 * cost
 
     @staticmethod
     def _hints(p):
@@ -356,7 +517,7 @@ class Board(QWidget):
         m, spots = self.moment, self._spots
         if m.kind in ("derrota", "liga"):
             M.paint_banner(p, self.width(), self.height(), m.part("", self._ms), m.kind == "liga",
-                           "Enhorabuena, has llegado hasta el final" if m.kind == "liga"
+                           self.prize or "Enhorabuena, has llegado hasta el final" if m.kind == "liga"
                            else "Ha caído todo el equipo")
             return
         for who in m.who:
@@ -386,8 +547,13 @@ class Board(QWidget):
     def _full(self, p: QPainter, W: int, H: int):
         self.m = 20 if W >= 400 else 14
         inner, low = W - 2 * self.m, H < LOW
-        p.fillRect(self.rect(), QColor(T.BG))
-        d.poly(p, [(W - 30, 0), (W, 0), (W, H), (W - 30 - H * T.CUT, H)], T.BG_CUT)
+        if not (self._apart and self.design):
+            p.fillRect(self.rect(), QColor(T.BG))
+        if self.design:
+            if not self._apart:
+                self._backdrop(p)
+        else:
+            d.poly(p, [(W - 30, 0), (W, 0), (W, H), (W - 30 - H * T.CUT, H)], T.BG_CUT)
         y = self._header(p, W, low)
         top, h = y, 66 if low else 92
         self._block(p, M.LIVES, QRectF(self.m, top, inner, h), lambda p: self._lives(p, top, inner, low))
@@ -398,7 +564,7 @@ class Board(QWidget):
 
     def _header(self, p, W, low) -> float:
         h, m, s = 48 if low else 58, self.m, self.run.s
-        p.fillRect(QRectF(0, 0, W, h), QColor(T.SINK))
+        self._pane(p, QRectF(0, 0, W, h), T.SINK)
         pix = logo_pixmap(26)
         p.drawPixmap(QRectF(m, h / 2 - 13, 26, 26), pix, QRectF(pix.rect()))
         step = 28 if low and W < 400 else 34                            # exportar: si es alto, va abajo
@@ -465,7 +631,7 @@ class Board(QWidget):
         t = self._at("vida", M.LIVES)
         lose_tip = "Derrota completa: pierdes una vida" if v["modo"] == "derrota" else "Perder una vida"
         over = self._zone(QRectF(m, y, inner, h), M.LIVES)
-        d.poly(p, slab(m, y, inner, h), T.SURFACE)
+        d.poly(p, slab(m, y, inner, h), self._solid(T.SURFACE))
         if n == 0 and t >= .55:
             self._game_over(p, y, inner, h)
             return
@@ -481,7 +647,23 @@ class Board(QWidget):
         self._life_number(p, m + 16, y, h, str(shown), f, t)
         head = y + (7 if low else 13)
         d.text(p, x, head, 200, 20, "vida" if shown == 1 else "vidas", T.text_font(14, 600), T.MUTED)
-        self._flames(p, x, head + 23, m + inner, y + h - 5, n, total, moving, lose_tip)
+
+        def flames(p):
+            p.save()
+            if self.design:                                # que nada pise la imagen fuera del corte
+                shape = QPainterPath()
+                shape.addPolygon(slab(m, y, inner, h))
+                p.setClipPath(shape, Qt.IntersectClip)
+            self._flames(p, x, head + 23, m + inner, y + h - 5, n, total, moving, lose_tip)
+            p.restore()
+        if self._apart:                                    # sus zonas se apuntan ya, con las demás
+            nowhere = QPixmap(1, 1)
+            blank = QPainter(nowhere)
+            flames(blank)
+            blank.end()
+            self._fires.append((QRectF(x - 8, head + 14, self._flames_end - x + 16, y + h - head - 14), flames))
+        else:
+            flames(p)
         self._plus_minus(p, m + inner - (h * T.CUT * .35 + 66), head - 4, lose_tip, 28, 23)
         if n == 1 and total > 1 and t < 1 and not (moving and moving[0] < moving[1]):
             self._last_life(p, y, inner, h, M.seg(t, .55, 1), False, lose_tip)
@@ -517,12 +699,13 @@ class Board(QWidget):
         cols = -(-total // rows)
         step = fw + 4 if off else min(fw + 13, room / cols)
         y += (high - rows * k - (rows - 1) * 4) / 2
+        self._flames_end = min(right, x + cols * step)
         old, new = moving or (n, n)
         lost, won = self._at("vida", M.LIVES), self._at("gana", M.LIVES)
         p.save()
         if off:                                              # se van por debajo del corte
             c = 92 * T.CUT
-            p.setClipRect(QRectF(x - 20, y - 60, right - x + 20 - c * .35, 160))
+            p.setClipRect(QRectF(x - 20, y - 60, right - x + 20 - c * .35, 160), Qt.IntersectClip)
         for i in range(min(total, rows * (int((right - x) / step) + 1))):
             fx, fy = x + (i // rows) * step, y + (i % rows) * (k + 4)
             hot = False
@@ -536,22 +719,22 @@ class Board(QWidget):
                 self._spots["llama"] = QRectF(fx, fy, fw, k)
             color = T.mix(T.LIVE, T.TEXT, .35) if hot else T.LIVE
             if not (changing and t < 1):
-                d.flame(p, fx, fy, k, i < n, color)
+                self._flame(p, fx, fy, k, i < n, color, self._solid(T.SURFACE), n=i)
                 continue
-            d.flame(p, fx, fy, k, False)
+            d.flame(p, fx, fy, k, False, back=self._solid(T.SURFACE))
             if new < old:                                    # da un último fogonazo y se apaga
                 size = 1 + .35 * M.bump(M.seg(t, 0, .3)) if t < .3 else 1 - M.seg(t, .3, .62)
             else:
                 size = max(0.0, M.back(M.seg(t, .2, .55)))
             if size > .02:
-                d.flame(p, fx, fy, k, True, T.mix(T.LIVE, T.TEXT, M.bump(M.seg(t, .05, .45)) * .8), scale=size)
+                self._flame(p, fx, fy, k, True, T.mix(T.LIVE, T.TEXT, M.bump(M.seg(t, .05, .45)) * .8), scale=size, n=i)
         if off:                                              # y se difuminan antes de salir
             edge = right - 92 * T.CUT * .35
             fade = QLinearGradient(edge - 70, 0, edge, 0)
-            clear = QColor(T.SURFACE)
+            clear = QColor(self._solid(T.SURFACE))
             clear.setAlpha(0)
             fade.setColorAt(0, clear)
-            fade.setColorAt(1, QColor(T.SURFACE))
+            fade.setColorAt(1, QColor(self._solid(T.SURFACE)))
             p.fillRect(QRectF(edge - 70, y - 3, 70, rows * (k + 4) + 6), fade)
         p.restore()
 
@@ -572,7 +755,12 @@ class Board(QWidget):
             edge = m + (inner + cut) * t
             p.setClipRect(QRectF(m, y, max(0.0, edge - m), h))
         d.poly(p, slab(m, y, inner, h), T.LIVE)
-        d.flame(p, m + 20, y + 12, h - 24, True, T.ON_ACCENT)
+        def fire(p):
+            self._flame(p, m + 20, y + 12, h - 24, True, T.ON_ACCENT)
+        if self._apart:
+            self._fires.append((QRectF(m + 8, y + 2, d.flame_w(h - 24) + 24, h - 4), fire))
+        else:
+            fire(p)
         x = m + 20 + d.flame_w(h - 24) + 16
         room = inner - (x - m) - cut - (86 if over else 6)
         d.text(p, x, y + h / 2 - 25, room, 30, "Última vida",
@@ -611,9 +799,9 @@ class Board(QWidget):
         rows = [medals[i:i + 8] for i in range(0, len(medals), 8)]
         nxt, cap = run.next_gym(), run.cap
         top = 74 if low else 88
-        d.poly(p, [(m, y), (m + inner, y), (m + inner, y + h), (m, y + h)], T.SURFACE)
+        self._pane(p, QRectF(m, y, inner, h), T.SURFACE)
         bw = 108 if inner >= 360 else 92
-        d.poly(p, slab(m, y, bw + top * T.CUT * .5, top), T.SURFACE_3)
+        d.poly(p, slab(m, y, bw + top * T.CUT * .5, top), self._solid(T.SURFACE_3, .5))
         box = QRectF(m, y, bw, top)
         hot = self._zone(box, "limite", None, "Nivel más alto permitido hasta el siguiente gimnasio"
                          if cap else "Sin límite de nivel")
@@ -864,19 +1052,19 @@ class Board(QWidget):
     def _free(self, p, x, y, w, h, i):
         first = i == len(self.run.s["equipo"])
         hot = self._zone(QRectF(x, y, w, h), f"hueco{i}", self._ask("anadir"), "Añadir un Pokémon")
-        d.poly(p, slab(x, y, w, h), T.SURFACE if hot else None, T.BORDER_STRONG if hot else T.BORDER, 1.4)
+        self._pane(p, slab(x, y, w, h), T.SURFACE if hot else "", T.BORDER_STRONG if hot else T.BORDER)
         d.text(p, x + 18, y, w - 30, h, "Añadir Pokémon" if hot or first else "Hueco libre",
                T.text_font(14, 600 if hot or first else 400),
-               T.TEXT if hot else T.MUTED if first else T.FAINT)
+               T.TEXT if hot else T.MUTED if first else self._faint())
 
     def _plate(self, p, x, y, w, h, m, hot) -> bool:
         """El fondo de un Pokémon. Devuelve si ya se le pinta como caído."""
         fallen = m["estado"]["valor"] == FALLEN
         t = self._at("cae", m["id"]) if fallen else 1.0
         if fallen and t >= 1:
-            d.poly(p, slab(x, y, w, h), T.SINK if hot else None, T.BORDER, 1.4)
+            self._pane(p, slab(x, y, w, h), T.SINK if hot else "", T.BORDER)
             return True
-        d.poly(p, slab(x, y, w, h), T.SURFACE_2 if hot else T.SURFACE)
+        self._pane(p, slab(x, y, w, h), T.SURFACE_2 if hot else T.SURFACE)
         self._rising(p, m["id"], x, y, w, h)
         if fallen:                       # un tajo rosa cruza la fila y se lo lleva
             p.save()
@@ -909,9 +1097,9 @@ class Board(QWidget):
         f = T.text_font(px, 700)
         name, evo = self._called(m), self._at("evoluciona", m["id"])
         ink = T.mix(T.LIVE, T.TEXT, M.seg(evo, .82, 1)) if M.TURN["evoluciona"] <= evo < 1 else T.TEXT
-        d.text(p, x, y, w, h, name, f, T.FAINT if fallen else ink)
+        d.text(p, x, y, w, h, name, f, self._faint() if fallen else ink)
         if fallen:
-            p.setPen(d.pen(T.FAINT, 2))
+            p.setPen(d.pen(self._faint(), 2))
             p.drawLine(QPointF(x - 2, y + h / 2 + 1), QPointF(x + min(w, d.width(name, f)) + 2, y + h / 2 + 1))
 
     def _row(self, p, y, inner, rh, m, i):
@@ -975,14 +1163,14 @@ class Board(QWidget):
             over = self.run.over_cap(m)
             f = T.display_font(22)
             self._number(p, m, right - 70, y, 70, rh, str(lv), f,
-                         T.WARN if over else T.FAINT if fallen else T.TEXT, d.RIGHT)
+                         T.WARN if over else self._faint() if fallen else T.TEXT, d.RIGHT)
             edge = right - d.width(str(lv), f)
             if over:
                 d.warn(p, edge - 26, cy - 9, 18)
                 self._zone(QRectF(edge - 30, y, right - edge + 34, rh), f"pokemon{i}",
                            self._ask("pokemon", mid), f"Pasa del límite, que es {self.run.cap}")
             else:
-                d.text(p, edge - 50, y + 2, 43, rh, "Nv.", T.text_font(13), T.FAINT, d.RIGHT)
+                d.text(p, edge - 50, y + 2, 43, rh, "Nv.", T.text_font(13), self._faint(), d.RIGHT)
             edge -= 30
         room = edge - x - 8
         self._name(p, m, x, cy - 22 if two else y, room, 22 if two else rh, 17, fallen)
@@ -1072,20 +1260,20 @@ class Board(QWidget):
         w1 = rest if op else max(158.0, rest * .56)
         hot = self._zone(QRectF(x0 + cut / 2, y, w1 - cut, 44), "cementerio", self._toggle_graves
                          if graves else None, "" if graves else "De momento, nadie")
-        d.poly(p, slab(x0, y, w1, 44, left=True, right=not op), T.SURFACE if hot and graves else T.SINK)
+        self._pane(p, slab(x0, y, w1, 44, left=True, right=not op), T.SURFACE if hot and graves else T.SINK)
         d.icon(p, "chevron-down" if op else "chevron-right", x0 + 17, y + 13)
         f = T.text_font(15, 600)
         d.text(p, x0 + 40, y, 200, 44, "Cementerio", f)
         d.text(p, x0 + 40 + d.width("Cementerio", f) + 7, y, 60, 44, str(len(graves)), T.text_font(15), T.MUTED)
         if op:
-            p.fillRect(QRectF(m, y + 44, inner, h - 44), QColor(T.SINK))
+            self._pane(p, QRectF(m, y + 44, inner, h - 44), T.SINK)
             self._graves(p, y + 44, inner, graves, shown)
         else:
             x = x0 + w1 - cut + 6
             w = m + inner - x
             hot = self._zone(QRectF(x + cut / 2, y, w - cut / 2, 44), "mas", self._ask("mas"),
                              "Contadores, capturas por ruta, reglas y ruleta")
-            d.poly(p, slab(x, y, w, 44, left=True, right=False), T.SURFACE if hot else T.SINK)
+            self._pane(p, slab(x, y, w, 44, left=True, right=False), T.SURFACE if hot else T.SINK)
             d.text(p, x + 25, y, w - 28, 44, "Más", f)
             if w >= 160:
                 d.text(p, x + 63, y, w - 72, 44, "rutas, reglas", T.text_font(14), T.MUTED)
@@ -1105,6 +1293,8 @@ class Board(QWidget):
         if low or op or not (undo or last or note):
             return y - 10
         y -= 34
+        if self.design:
+            self._pane(p, QRectF(0, y, self.width(), 24), T.BG)
         if note:
             d.warn(p, m, y + 4, 15)
             if act:
@@ -1139,7 +1329,7 @@ class Board(QWidget):
         self._spots[M.PC] = box
         hot = self._zone(box.adjusted(0, 0, -8, 0), "pc", self._ask("pc"),
                          f"En el PC: {len(self.run.s['reserva'])}")
-        d.poly(p, slab(m, y, w, 44), T.SURFACE if hot else T.SINK)
+        self._pane(p, slab(m, y, w, 44), T.SURFACE if hot else T.SINK)
         M.pc_icon(p, m + 11, y + 12 - 5 * hop, 24, glow)
         d.text(p, m + 42, y, w - 46, 44, str(max(0, n)), T.text_font(15, 600), T.mix(T.MUTED, T.LIVE, glow))
 
@@ -1161,7 +1351,7 @@ class Board(QWidget):
             d.text(p, m + 44 + name_w, y, 54, 28, f"Nv. {g['nivel']['valor']}", T.text_font(14), T.MUTED)
             x = m + 102 + name_w
             d.text(p, x, y, m + inner - x - 16, 28, g["donde"] or "¿Dónde?", T.text_font(14),
-                   T.MUTED if g["donde"] else T.FAINT)
+                   T.MUTED if g["donde"] else self._faint())
             y += 30
         if len(graves) > shown:                             # por dónde va, de todos los que hay
             x, top, h = m + inner - 6, y - 30 * shown, 30 * shown
@@ -1173,7 +1363,12 @@ class Board(QWidget):
     def _strip(self, p, W, H):
         run, s = self.run, self.run.s
         p.fillRect(self.rect(), QColor(T.BG))
-        p.fillRect(QRectF(0, 0, W, 58), QColor(T.SINK))
+        back = T.BG
+        if self.design:
+            self._backdrop(p)
+            back = self._solid(T.BG)
+            self._pane(p, QRectF(self.rect()), T.BG if self._style else "")
+        self._pane(p, QRectF(0, 0, W, 58), T.SINK)
         hot = self._zone(QRectF(self.rect()), "desplegar", self._ask("plegar"), "Desplegar el panel")
         d.icon(p, "chevron-left" if self.side == "right" else "chevron-right", W / 2 - 9, 20, 18,
                T.TEXT if hot else T.MUTED)
@@ -1181,15 +1376,15 @@ class Board(QWidget):
         y = 74.0
         if total <= 6 and H >= 620:
             for i in range(total):
-                d.flame(p, W / 2 - d.flame_w(30) / 2, y, 30, i < n, back=T.BG)
+                d.flame(p, W / 2 - d.flame_w(30) / 2, y, 30, i < n, back=back)
                 y += 40
         else:
-            d.flame(p, W / 2 - d.flame_w(30) / 2, y, 30, n > 0, back=T.BG)
+            d.flame(p, W / 2 - d.flame_w(30) / 2, y, 30, n > 0, back=back)
             d.text(p, 0, y + 32, W, 26, str(n), T.display_font(18), T.TEXT, Qt.AlignCenter)
             y += 62
         if run.cap:
             y += 8
-            p.fillRect(QRectF(0, y, W, 58), QColor(T.SURFACE_3))
+            p.fillRect(QRectF(0, y, W, 58), QColor(self._solid(T.SURFACE_3, .5)))
             d.text(p, 0, y + 4, W, 18, "Límite", T.text_font(11, 600), T.MUTED, Qt.AlignCenter)
             d.text(p, 0, y + 20, W, 32, str(run.cap), T.display_font(20), T.TEXT, Qt.AlignCenter)
             y += 72

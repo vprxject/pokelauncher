@@ -463,7 +463,7 @@ class OnlinePage(QWidget):
             keep = box.currentData()
             box.clear()
             for g in self.games:
-                text = g.title + (f", random {str(g.rando.get('seed', '?'))[-6:]}"
+                text = g.name or g.title + (f", random {str(g.rando.get('seed', '?'))[-6:]}"
                                   if g.randomized else "")
                 box.addItem(text, g.id)
             if keep:
@@ -714,7 +714,7 @@ class OnlinePage(QWidget):
             QTimer.singleShot(1800, lambda: self.copy_invite_btn.setText("Copiar invitación"))
 
     # --- Switch -------------------------------------------------------------------------------
-    def _switch_room(self, passphrase: str) -> bool:
+    def _switch_room(self, passphrase: str, title_id: str) -> bool:
         """Deja Ryujinx con esa clave. False si no se puede (y ya se ha explicado por qué)."""
         exe = switch.ryujinx_exe(self.config)
         if not exe:
@@ -727,7 +727,7 @@ class OnlinePage(QWidget):
             return False
         try:
             switch.no_update_prompt(exe)
-            ok = switch.set_room(exe, passphrase)
+            ok = switch.set_room(exe, passphrase, title_id)
         except OSError:
             logs.log.exception("Online: no se pudo escribir la configuración de Ryujinx")
             ok = False
@@ -746,7 +746,7 @@ class OnlinePage(QWidget):
 
     def _start_switch(self, g: Game):
         phrase = online.new_passphrase()
-        if not self._switch_room(phrase):
+        if not self._switch_room(phrase, g.title_id):
             return
         self.invite = online.SwitchInvite(phrase, g.entry.key, g.title, self._my_version(g),
                                           self._seed(g), netsetup.online_name(self.config))
@@ -786,7 +786,7 @@ class OnlinePage(QWidget):
         if notes and QMessageBox.question(self, "Ojo antes de entrar", "\n\n".join(notes) +
                                           "\n\n¿Entrar de todas formas?") != QMessageBox.Yes:
             return
-        if not self._switch_room(inv.passphrase):
+        if not self._switch_room(inv.passphrase, g.title_id):
             return
         logs.log.info("Online: entrando en una sala de Switch (%s)", g.title)
         pid, _fresh = self._launch(g)

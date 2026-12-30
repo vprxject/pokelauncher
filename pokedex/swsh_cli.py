@@ -1,6 +1,9 @@
 """Punto de entrada del randomizer de Espada/Escudo (lo lanza la pestaña Randomizar).
 
     swsh_cli.py <carpeta de datos> <title id> <salida .pkmod> <semilla> <opciones.json>
+
+Para editar uno ya creado, el JSON es {"values": …, "first": opciones de la primera vez, "current": su .pkmod}:
+cambia solo lo que toca y dice qué cambia, como el puente de Java.
 """
 import json
 import sys
@@ -17,8 +20,19 @@ def main(argv) -> int:
     data, title_id, out, seed, options = argv
     try:
         values = json.loads(Path(options).read_text(encoding="utf-8"))
-        files = swsh.Randomizer(Path(data), title_id, int(seed), values).run()
+        current, starts = values.get("current"), None
+        if current:
+            if values["first"]:
+                print("Repitiendo la primera randomización para no cambiar lo que no has tocado...")
+                first = swsh.Randomizer(Path(data), title_id, int(seed), values["first"], say=lambda _t: None)
+                first.run()
+                starts = first.starts
+            values = values["values"]
+        files = swsh.Randomizer(Path(data), title_id, int(seed), values, starts=starts).run()
         swsh.write_pack(Path(out), files, title_id)
+        if current:
+            changes = swsh.differences(Path(data), swsh.read_pack(Path(current)), files)
+            print("CHANGES=" + ",".join(f"{k}:{n}" for k, n in changes.items()))
         print(f"Mod creado con {len(files)} archivos cambiados.")
         return 0
     except swsh.SwshError as e:

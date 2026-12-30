@@ -226,3 +226,158 @@ def test_backup_from_another_pc(app, tmp_path, monkeypatch):
     saves.restore_backup(sun, cfg, d.backups[0].path)
     assert (saves.save_paths(sun, cfg)[0] / "main").read_bytes() == b"partida"
     d.close()
+
+
+def test_save_settings(app, tmp_path):
+    """Guardar en Ajustes escribe la configuración y cierra la ventana."""
+    from pokedex.config import Config
+    from pokedex.ui.dialogs import SettingsDialog
+    cfg = tmp_path / "config.json"
+    cfg.write_text(json.dumps({"update_token": "viejo"}))
+    d = SettingsDialog(Config(cfg), None, games=[], tool_dirs=[])
+    d.ds_scale.setCurrentIndex(d.ds_scale.findData(5))
+    d.accept()
+    data = json.loads(cfg.read_text(encoding="utf-8"))
+    assert d.result() == d.DialogCode.Accepted
+    assert data["graphics"]["ds_scale"] == 5 and "update_token" not in data
+
+
+def test_randomizer_page_by_game(app, tmp_path):
+    """Cada juego enseña lo suyo, y lo elegido vuelve igual al cargar un preset."""
+    from test_core import _cartridge
+
+    from pokedex.config import Config
+    from pokedex.ui.rando_page import RandomizerPage
+    page = RandomizerPage(Config(tmp_path / "config.json"))
+    games = [_cartridge(tmp_path, k) for k in ("crystal", "white2", "shield")]
+    page.set_games(games)
+
+    def pick(key):
+        row = next(i for i in range(page.game_model.rowCount())
+                   if page.game_model.index(i).data(page.game_model.GameRole).id == key)
+        page.game_list.setCurrentIndex(page.game_model.index(row))
+
+    def seen(opt):
+        return not page.rows[opt].isHidden()
+    pick("white2")
+    assert seen("BattleStyleMode") and seen("FORCE_CHALLENGE_MODE") and not seen("Starter1")
+    page.load_values({**page.values(), "StartersMod": "CUSTOM", "Starter1": 25, "Starter2": 495,
+                      "LimitGens": [1, 5]})
+    assert seen("Starter1")
+    v = page.values()
+    assert (v["Starter1"], v["Starter2"], v["LimitGens"]) == (25, 495, [1, 5])
+    combo = page.widgets["Starter1"]
+    combo.setEditText("eevee")
+    combo._tidy()
+    assert page.values()["Starter1"] == 133
+    combo.setEditText("esto no es un Pokémon")
+    combo._tidy()
+    assert page.values()["Starter1"] == 133
+    pick("crystal")
+    assert not seen("BattleStyleMode") and not seen("FORCE_CHALLENGE_MODE")
+    assert page.values()["Starter2"] == 0                 # Snivy no existe en Cristal
+    pick("shield")
+    assert seen("BattleStyleMode") and not seen("LimitGens") and not seen("Starter1")
+    assert page.categories.item(page.categories.count() - 1).isHidden()
+    page.close()
+
+
+def test_randomizer_retries_without_candidates(app, tmp_path, monkeypatch):
+    import sys
+
+    from PySide6.QtCore import QElapsedTimer
+    from test_core import _cartridge
+
+    from pokedex import randomizer as rnd
+    from pokedex.config import Config
+    from pokedex.ui import rando_page
+    page = rando_page.RandomizerPage(Config(tmp_path / "config.json"))
+    page.set_games([_cartridge(tmp_path, "firered")])
+    page.load_values({**rnd.default_values(), "StartersMod": "RANDOM_WITH_TWO_EVOLUTIONS",
+                      "StartersTypeMod": "FIRE_WATER_GRASS", "StartersNoDualTypes": True})
+    out, runs = tmp_path / "salida.gba", []
+
+    def command(_config, _game, path, _seed, values, _string):
+        runs.append(values)
+        code = ("import sys;print('ERROR: RandomizationException: No valid starters');print('\\tat com.uprfvx.random.randomizers."
+                "StarterRandomizer.x(S.java:1)');sys.exit(1)" if values["StartersNoDualTypes"]
+                else f"open({str(path)!r},'w').close()")
+        return sys.executable, ["-c", code], str(tmp_path)
+    monkeypatch.setattr(rnd, "find_tools", lambda _c: ("java", "jar", ""))
+    monkeypatch.setattr(rnd, "output_path", lambda *_a: out)
+    monkeypatch.setattr(rnd, "build_command", command)
+    monkeypatch.setattr(rando_page, "ask_name", lambda *_a: "")
+    page.start()
+    clock = QElapsedTimer()
+    clock.start()
+    while page.busy() and clock.elapsed() < 20000:
+        app.processEvents()
+    assert [v["StartersNoDualTypes"] for v in runs] == [True, False] and out.exists()
+    assert rnd.read_sidecar(out)["values"]["StartersNoDualTypes"] is False
+    assert "Sin doble tipo" in page._changes_text(page.pending["changes"])
+    assert "terminó con error" not in page.log.toPlainText()
+    page.close()
+
+
+@pytest.mark.parametrize("key", ["BattleStyleScope", "TrainerBuffScope", "StartersMod"])
+def test_short_lists_show_every_option(app, tmp_path, key):
+    from pokedex.config import Config
+    from pokedex.ui.rando_page import RandomizerPage
+    page = RandomizerPage(Config(tmp_path / "config.json"))
+    page.show()
+    combo = page.widgets[key]
+    combo.setEnabled(True)
+    combo.showPopup()
+    app.processEvents()
+    view = combo.view()
+    last = view.visualRect(view.model().index(combo.count() - 1, 0))
+    assert view.visualRect(view.model().index(0, 0)).top() >= 0
+    assert last.height() >= 30 and last.bottom() < view.viewport().height()
+    combo.hidePopup()
+    page.close()
+
+
+def test_starter_error_is_explained():
+    from pokedex.ui.rando_page import explain_error
+    text = explain_error("Could not save ROM: com.uprfvx.random.exceptions.RandomizationException: "
+                         "No valid starters of type FIREfound!")
+    assert "iniciales" in text
+
+
+def test_switch_save_in_the_card(app, tmp_path, monkeypatch):
+    """La ficha encuentra la partida; si hay varias, «Elegir carpeta» se puede pulsar."""
+    from pokedex import saves
+    from pokedex.config import Config
+    from pokedex.romscan import Game
+    from pokedex.ui.main_window import MainWindow
+    cfg = Config(tmp_path / "config.json")
+    cfg["roms_dir"], cfg["random_dir"] = str(tmp_path / "roms"), str(tmp_path / "rnd")
+    exe = tmp_path / "Ryujinx.exe"
+    exe.write_bytes(b"MZ")
+    cfg.emulator("switch")["path"] = str(exe)
+    w = MainWindow(cfg)
+    g = Game("sw", "Escudo", "switch", tmp_path / "x.xci", gen=8, title_id="01008DB008C2C000")
+    rnd = Game("rnd", "Escudo", "switch", tmp_path / "x.pkmod", gen=8, title_id="01008DB008C2C000", randomized=True)
+    folder = tmp_path / "1"
+    (folder / "0").mkdir(parents=True)
+    found = []
+    monkeypatch.setattr(saves, "switch_saves", lambda *_: found)
+    w.show_game(g)
+    assert "Se crea al guardar" in w.d_info.text()
+    found.append(folder)
+    (folder / "0" / "main").write_bytes(b"x")
+    w.show_game(g)
+    assert "Encontrada en Ryujinx" in w.d_info.text()
+    w.games = [g, rnd]
+    w.running["rnd"] = object()
+    assert w.save_in_use(g)                              # el random usa la misma
+    w.running.clear()
+    assert not w.save_in_use(g)
+    found.append(tmp_path / "2")
+    asked = []
+    monkeypatch.setattr(w, "choose_save_dir", lambda: asked.append(1))
+    w.show_game(g)
+    assert "Hay varias" in w.d_info.text() and "⋯" not in w.d_info.text()
+    w.d_info.linkActivated.emit("carpeta")
+    assert asked == [1]
+    w.close()

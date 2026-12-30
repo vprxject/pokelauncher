@@ -33,6 +33,12 @@ class Game:
     randomized: bool = False        # ROM generada con el randomizer
     rando: dict = field(default_factory=dict)   # datos del .rando.json
     cia: object | None = None       # CiaInfo si es un .cia sin instalar
+    name: str = ""                  # el que le pone el jugador a una randomizada (config, no el archivo)
+
+    @property
+    def shown(self) -> str:
+        """Cómo se llama en pantalla. `title` es siempre el juego: por él se buscan partidas y copias."""
+        return self.name or self.title
 
     @property
     def is_cia(self) -> bool:
@@ -282,7 +288,10 @@ def _scan_folder(roms_dir: str | Path, exclude: str | Path | None = None) -> lis
         return []
     skip = Path(exclude).expanduser().resolve() if exclude else None
     games: list[Game] = []
-    for path in sorted(root.rglob("*")):
+    # Primero la extensión, que no toca el disco: puede haber miles de archivos que no son juegos
+    # (un RomFS extraído, por ejemplo) y mirarlos uno a uno retrasaba el arranque varios segundos
+    found = [p for p in root.rglob("*") if p.suffix.lower() in EXTENSIONS or p.suffix.lower() == ".cia"]
+    for path in sorted(found):
         if not path.is_file():
             continue
         if skip and path.resolve().is_relative_to(skip):

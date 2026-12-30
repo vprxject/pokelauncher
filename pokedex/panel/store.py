@@ -12,12 +12,13 @@ from pathlib import Path
 
 from ..config import DATA_DIR, Config
 from ..logs import log
-from . import state
+from . import games, state
 from .state import Run, StateError
 
 PANEL_DIR = DATA_DIR / "panel"
 DEFAULTS = {"on": False, "style": "locke", "side": "right", "width": None, "strip": False,
-            "immersive": False, "auto": True, "anim": True, "sound": True, "spot": None, "run": ""}
+            "immersive": False, "auto": True, "anim": True, "live": True, "sound": True, "volume": 100,
+            "spot": None, "run": "", "design": ""}
 
 _open: dict[Path, Run] = {}          # una sola copia viva de cada una: panel, ficha y ruleta
 
@@ -98,7 +99,7 @@ def open_run(path: Path) -> tuple[Run, str]:
 def create(game, kind: str = "nuzlocke") -> Run:
     """Partida de locke nueva para ese juego, con sus gimnasios y valores por defecto."""
     data = state.new_state(game.id, game.entry.key if game.entry else None, game.title,
-                           game.platform, kind)
+                           game.platform, kind, games.percent_of(game))
     return _add(folder(game.id) / f"{data['id']}.json", data)
 
 
@@ -120,6 +121,7 @@ def next_try(run: Run) -> Run:
     data["vidas"].update(total=old["vidas"]["total"], modo=old["vidas"]["modo"],
                          quedan=state.fact(old["vidas"]["total"]))
     data["gimnasios"] = [{**state.new_gym(g), "imagen": g["imagen"]} for g in old["gimnasios"]]
+    data["limite"]["niveles"] = old["limite"]["niveles"]
     data["confirmar_solo"] = old["confirmar_solo"]
     data["rival"]["nombre"] = old["rival"]["nombre"]
     data["contadores"]["intentos"] = state.fact(old["contadores"]["intentos"]["valor"] + 1)
@@ -160,6 +162,7 @@ def active(config: Config, game, make: bool = True) -> tuple[Run | None, str]:
             continue
         if s["run"] != run.s["id"]:
             choose(config, game.id, run)
+        run.follow_levels(games.percent_of(game))
         return run, problem or note
     if not make:
         return None, problem

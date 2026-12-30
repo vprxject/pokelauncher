@@ -248,7 +248,7 @@ def test_restore_without_known_folder(tmp_path):
     import shutil
     shutil.rmtree(folder)
     game.platform = "switch"
-    with pytest.raises(saves.RestoreError, match="Elige su carpeta"):
+    with pytest.raises(saves.RestoreError, match="elige su carpeta"):
         saves.restore_backup(game, cfg, b)
 
 
@@ -306,7 +306,10 @@ def test_graphics_apply(tmp_path):
     cfg.emulator("gameboy")["path"] = str(mgba / "mGBA.exe")
     cfg.emulator("nds")["path"] = str(mel / "melonDS.exe")
     cfg["azahar_user_dir"] = str(tmp_path / "Azahar" / "user")
+    assert graphics.settings(cfg)["gba_shader"] == ""      # de serie, sin filtro
     cfg["graphics"] = {"gba_shader": "agb001", "ds_scale": 3, "3ds_scale": 3, "3ds_texture_filter": 4}
+    cfg.save()
+    assert graphics.settings(Config(cfg.path))["gba_shader"] == "agb001"      # el guardado se respeta
 
     assert [s[0] for s in graphics.list_mgba_shaders(cfg)] == ["agb001"]
     for key in ("gameboy", "nds", "3ds"):
@@ -654,3 +657,152 @@ def test_ruleta_sound_tracks_mix_without_clipping():
     player.tracks.clear()
     player.play(out.append)
     assert out[1] is None
+
+
+def test_scan_ignores_other_files_without_opening_them(tmp_path, monkeypatch):
+    """Un RomFS extraído junto a los juegos (miles de archivos) no puede frenar el arranque."""
+    from pathlib import Path
+
+    from pokedex import romscan
+    romfs = tmp_path / "romfs" / "bin"
+    romfs.mkdir(parents=True)
+    for i in range(50):
+        (romfs / f"{i}.gfpak").write_bytes(b"x")
+    (tmp_path / "Pokemon Rojo.GB").write_bytes(b"\0" * 0x200)
+    (tmp_path / "carpeta.nds").mkdir()
+    random_dir = tmp_path / "randomizadas"
+    random_dir.mkdir()
+    (random_dir / "Pokemon Azul.gb").write_bytes(b"\0" * 0x200)
+    looked = []
+    for name in ("is_file", "resolve"):
+        real = getattr(Path, name)
+        monkeypatch.setattr(Path, name, lambda self, *a, _r=real, **k: (looked.append(self), _r(self, *a, **k))[1])
+    games = romscan.scan(tmp_path, None, random_dir)
+    assert [g.rom_path.name for g in games] == ["Pokemon Rojo.GB"]
+    assert not [p for p in looked if p.suffix == ".gfpak"]
+
+
+# --- randomizador: opciones por juego --------------------------------------------------
+def _cartridge(tmp_path, key, lang="S"):
+    from pokedex.catalog import BY_KEY
+    from pokedex.romscan import Game
+    e = BY_KEY[key]
+    head = bytearray(0x200)
+    for pos in (0x142, 0xAF, 0x0F):
+        head[pos] = ord(lang)
+    rom = tmp_path / f"{key}-{lang}"
+    rom.write_bytes(head)
+    return Game(id=key, title=e.title, platform=e.platform, rom_path=rom, gen=e.gen, entry=e,
+                title_id=e.title_ids[0] if e.title_ids else None)
+
+
+def test_rando_options_by_game(tmp_path):
+    from pokedex import randomizer as rnd
+
+    def shown(key, opt, lang="S"):
+        return rnd.exists_in(rnd.ALL_OPTS[opt], _cartridge(tmp_path, key, lang))
+
+    def value(key, opt, v):
+        return rnd.choice_ok(rnd.ALL_OPTS[opt], v, _cartridge(tmp_path, key))
+    assert not shown("crystal", "BattleStyleMode") and shown("emerald", "BattleStyleMode")
+    assert shown("white2", "FORCE_CHALLENGE_MODE") and not shown("white", "FORCE_CHALLENGE_MODE")
+    assert shown("ultrasun", "SOS_BATTLES_FOR_ALL") and not shown("x", "SOS_BATTLES_FOR_ALL")
+    assert shown("x", "SwapTrainerMegaEvos") and not shown("platinum", "SwapTrainerMegaEvos")
+    assert shown("sun", "TotemPokemonMod") and not shown("shield", "TotemPokemonMod")
+    assert not shown("yellow", "Starter3") and shown("blue", "Starter3")
+    assert value("white2", "BattleStyleMode", "TRIPLE_BATTLE")
+    assert not value("sun", "BattleStyleMode", "TRIPLE_BATTLE")
+    assert not value("shield", "BattleStyleMode", "ROTATION_BATTLE")
+    assert not value("x", "UpdateMovesGen", "6") and value("x", "UpdateMovesGen", "7")
+    # Los presets de siempre se pueden usar en cualquier juego
+    for key in rnd.CAPS:
+        g = _cartridge(tmp_path, key)
+        for name in rnd.PRESETS:
+            assert not rnd.problem({**rnd.default_values(), **rnd.PRESETS[name]}, g)
+
+
+def test_rando_new_options(tmp_path):
+    from pokedex import randomizer as rnd
+    white2, x = _cartridge(tmp_path, "white2"), _cartridge(tmp_path, "x")
+    v = {**rnd.default_values(), "StartersMod": "CUSTOM", "Starter1": 25, "Starter3": 7,
+         "BattleStyleMode": "DOUBLE_BATTLE", "BattleStyleScope": "BOSS", "LimitGens": [1, 7],
+         "AdditionalBossTrainerPokemon": 2, "UpdateMovesGen": "8"}
+    assert rnd.problem(v, white2) == ""
+    pairs = rnd.to_pairs(rnd.usable_values(v, white2))
+    for p in ("CustomStarters=25,0,7", "BossBattleStyle=DOUBLE_BATTLE", "LimitGens=1",
+              "AdditionalBossTrainerPokemon=2", "AdditionalImportantTrainerPokemon=2",
+              "UpdateMoves=true", "UpdateMovesToGeneration=8"):
+        assert p in pairs
+    assert not any(p.startswith("AdditionalRegular") for p in pairs)
+    everyone = rnd.to_pairs({**v, "TrainerBuffScope": "ALL", "BattleStyleScope": "ALL"})
+    assert "AdditionalRegularTrainerPokemon=2" in everyone and "BattleStyle=DOUBLE_BATTLE" in everyone
+    # Lo que no puede salir bien se dice antes de empezar
+    assert "posteriores" in rnd.problem({**v, "LimitGens": [7]}, x)
+    assert "dos veces" in rnd.problem({**v, "Starter3": 25}, x)
+    assert "al menos un inicial" in rnd.problem({**v, "Starter1": 0, "Starter3": 0}, x)
+    assert "Cualquiera" in rnd.problem({**v, "StartersTypeMod": "TRIANGLE"}, x)
+    # Un preset guardado con una versión anterior no tiene las claves nuevas
+    assert not any(p.startswith(("CustomStarters", "LimitGens", "BattleStyle", "BossBattle", "UpdateMoves"))
+                   for p in rnd.to_pairs({"StartersMod": "COMPLETELY_RANDOM"}))
+
+
+def test_rando_relax(tmp_path):
+    """Si las opciones no dejan ningún inicial, se quitan de una en una hasta que haya."""
+    from pokedex import randomizer as rnd
+    g = _cartridge(tmp_path, "firered")
+    out = ("ERROR: Could not save ROM: com.uprfvx.random.exceptions.RandomizationException: "
+           "No valid starters of type FIREfound!\n"
+           "\tat com.uprfvx.random.randomizers.StarterRandomizer.chooseStartersOfTypes(StarterRandomizer.java:200)\n"
+           "\tat com.uprfvx.random.GameRandomizer.maybeRandomizeStarters(GameRandomizer.java:450)\n")
+    v = {**rnd.default_values(), "StartersMod": "RANDOM_WITH_TWO_EVOLUTIONS",
+         "StartersTypeMod": "FIRE_WATER_GRASS", "StartersNoDualTypes": True, "LimitGens": [3]}
+    seen = []
+    while less := rnd.relax(v, g, out):
+        v = less[0]
+        seen.append((v["StartersNoDualTypes"], v["StartersMod"], v["StartersTypeMod"]))
+        assert "iniciales" in less[1]
+    assert seen == [(False, "RANDOM_WITH_TWO_EVOLUTIONS", "FIRE_WATER_GRASS"),
+                    (False, "RANDOM_BASIC", "FIRE_WATER_GRASS"),
+                    (False, "COMPLETELY_RANDOM", "FIRE_WATER_GRASS"),
+                    (False, "COMPLETELY_RANDOM", "NONE")]
+    assert v["LimitGens"] == [3]
+    assert rnd.relax(v, g, "ERROR: Could not read source ROM file\n") is None
+    assert rnd.relax({**v, "StartersNoDualTypes": True}, g, out.replace(
+        "RandomizationException: No valid starters of type FIREfound!", "OutOfMemoryError")) is None
+    # Los iniciales elegidos a mano no se cambian nunca
+    mine = {**rnd.default_values(), "StartersMod": "CUSTOM", "Starter1": 25, "StartersTypeMod": "UNIQUE"}
+    assert rnd.relax(mine, g, out)[0] == {**mine, "StartersTypeMod": "NONE"}
+
+
+def test_rando_every_level(tmp_path):
+    """Con «Evoluciona a otro en cada nivel» se quita lo que hace fallar al randomizador."""
+    from pokedex import randomizer as rnd
+    g = _cartridge(tmp_path, "heartgold")
+    v = {**rnd.default_values(), "StartersMod": "RANDOM_BASIC", "TrainersMod": "RANDOM", "BaseStatisticsMod": "RANDOM",
+         "RandomizeWildPokemon": True, "WildPokemonEvolutionMod": "BASIC_ONLY", "SpeciesTypesMod": "RANDOM_FOLLOW_EVOLUTIONS",
+         "AbilitiesMod": "RANDOMIZE", **{k: True for k, (_v, new) in rnd.EVERY_LEVEL.items() if new is False}}
+    for mode, same in (("RANDOM", True), ("RANDOM_EVERY_LEVEL", False)):
+        v["EvolutionsMod"] = mode
+        now = rnd.usable_values(v, g)
+        assert all((now[k] == v[k]) is same for k in rnd.EVERY_LEVEL if rnd.exists_in(rnd.ALL_OPTS[k], g)), mode
+        assert bool(rnd.clashes("TrainersEvolveTheirPokemon", v, g)) is not same
+    assert now["StartersMod"] == now["SpeciesTypesMod"] == "COMPLETELY_RANDOM"
+    pairs = rnd.to_pairs(now)
+    assert "EvosSimilarStrength=false" in pairs and "TrainersEvolveTheirPokemon=false" in pairs
+    # En Rojo Fuego, un Pokémon de la 3.ª no cabe en la introducción
+    v, fire = {**rnd.default_values(), "RandomizeIntroMon": True}, _cartridge(tmp_path, "firered")
+    for gens, fits in (([3], False), ([1, 3], True), ([], True)):
+        v["LimitGens"] = gens
+        assert rnd.usable_values(v, fire)["RandomizeIntroMon"] is fits
+        assert bool(rnd.clashes("RandomizeIntroMon", v, fire)) is not fits
+    assert rnd.usable_values({**v, "LimitGens": [3]}, g)["RandomizeIntroMon"]
+    # Cambiar solo los niveles conserva lo que sale en cada estación
+    line = lambda **k: [p for p in rnd.to_pairs({**rnd.default_values(), **k}) if p.startswith("UseTime")]  # noqa: E731
+    assert line(WildLevelModifier=10) == ["UseTimeBasedEncounters=true"]
+    assert line() == line(WildLevelModifier=10, RandomizeWildPokemon=True) == ["UseTimeBasedEncounters=false"]
+    # Sin ningún Pokémon de un tipo, el randomizador da un NullPointerException en los iniciales
+    out = ("ERROR: Could not save ROM: java.lang.NullPointerException: Cannot invoke x\njava.lang.NullPointerException: x\n"
+           "\tat com.uprfvx.random.randomizers.StarterRandomizer.chooseTypeForStarters(StarterRandomizer.java:122)\n")
+    v = {**rnd.default_values(), "StartersMod": "COMPLETELY_RANDOM", "StartersNoDualTypes": True}
+    assert rnd.relax(v, g, out)[0]["StartersNoDualTypes"] is False
+    assert rnd.relax(v, g, out.replace("randomizers.StarterRandomizer", "log.Other")) is None

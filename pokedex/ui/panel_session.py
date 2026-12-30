@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QWidget
 from ..config import Config
 from ..logs import log
 from .. import pkhex, saves, switch
-from ..panel import export, store, sync, watcher, winapi
+from ..panel import designs, export, games, store, sync, watcher, winapi
 from ..panel.dock import Dock, PanelWindow
 from ..panel.pkm67 import Snapshot
 from ..romscan import Game
@@ -85,6 +85,9 @@ class PanelSession(QObject):
             log.warning("Panel: %s", note)
         self.view = PanelView(run, self.prefs, lambda: store.list_runs(game.id))
         self.view.order.connect(self._order)
+        self._before = ""                     # el diseño que había antes del que acabas de ganar
+        self.designs = designs.Tracker(self._design)
+        self.designs.follow(run)
         self.view.keyboard.connect(self._keyboard)
         self.window = PanelWindow(self.view)
         self.dock = Dock(self.window, pid, game.platform, self.prefs["side"], self.prefs["width"], self)
@@ -140,7 +143,9 @@ class PanelSession(QObject):
             self.use_run(store.next_try(self.view.run))
             return
         elif what == "run":
-            self.use_run(store.open_run(Path(value))[0])
+            run = store.open_run(Path(value))[0]
+            run.follow_levels(games.percent_of(self.game))
+            self.use_run(run)
             return
         self.prefs[what] = value
         self.config.save()
@@ -150,9 +155,25 @@ class PanelSession(QObject):
         if run is not self.view.run:
             store.choose(self.config, self.game.id, run)
             self.view.set_run(run)
+            self.view.board.prize = ""
+            self.designs.follow(run)
             self.sync = sync.Sync(run)
             if self.last:
                 self._take(self.last)
+
+    # --- diseños
+    def _design(self, design: str, gained: bool):
+        """Has ganado un diseño: se pone solo. O lo ha quitado un «deshacer», y vuelve el de antes."""
+        if gained:
+            self._before, now = self.prefs["design"], design
+        elif self.prefs["design"] == design:
+            now = designs.usable(self._before)
+        else:
+            now = self.prefs["design"]
+        self.view.board.prize = f"Nuevo diseño: {designs.title(design)}" if gained else ""
+        self.prefs["design"] = now
+        self.config.save()
+        self.view.board.set_design(now)
 
     # --- rellenarse solo
     def _read_game(self):
@@ -178,8 +199,11 @@ class PanelSession(QObject):
         return places
 
     @guarded
-    def _take(self, snap: Snapshot):
+    def _take(self, snap: Snapshot | None):
         if self.over or not self.reader:
+            return
+        if snap is None:
+            self.view.board.set_reading("nueva")
             return
         self.last = snap
         result = self.sync.take(snap)
@@ -293,7 +317,7 @@ class PanelSession(QObject):
         self.over = True
         if self.reader:
             self.reader.stop()
-        for step in (self._look.stop, self._leave_top, self.dock.stop, self.view.detach,
+        for step in (self.designs.stop, self._look.stop, self._leave_top, self.dock.stop, self.view.detach,
                      lambda: self.hotkey and self.hotkey.stop(), self.window.deleteLater,
                      lambda: self.backdrop and self.backdrop.deleteLater()):
             try:

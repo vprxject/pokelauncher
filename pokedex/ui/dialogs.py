@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QStandardPaths, Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QScrollArea,
                                QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import graphics, logs, saves
+from .. import graphics, logs, saves, shortcut, switch_graphics
 from ..config import EMULATORS, Config
 from ..romscan import Game
 from . import icons, theme
@@ -106,6 +106,29 @@ class SettingsPage(QScrollArea):
         self.lay.addStretch(1)
 
 
+def _desktop() -> Path:
+    return Path(QStandardPaths.writableLocation(QStandardPaths.DesktopLocation))
+
+
+def shortcut_note() -> str:
+    """Aviso si ya hay un acceso directo con ese nombre: puede abrir otra versión."""
+    return ("\n\nYa tienes uno llamado PokeLauncher: pasará a abrir esta versión."
+            if (_desktop() / shortcut.NAME).exists() else "")
+
+
+def make_shortcut(parent):
+    try:
+        shortcut.create(_desktop())
+    except OSError as e:
+        logs.log.warning("Acceso directo: %s", e)
+        QMessageBox.warning(parent, "Acceso directo", "No se ha podido crear el acceso directo: Windows o el "
+                            "antivirus no han dejado escribir en el Escritorio.\n\nPuedes seguir abriendo "
+                            "PokeLauncher con «Abrir PokeLauncher», en su carpeta.")
+        return
+    QMessageBox.information(parent, "Acceso directo", "Hecho. Ya tienes PokeLauncher en el Escritorio.\n\n"
+                            "Si mueves la carpeta de PokeLauncher, habrá que crearlo otra vez.")
+
+
 class SettingsDialog(QDialog):
     def __init__(self, config: Config, parent=None, games=(), tool_dirs=(), page: str = ""):
         super().__init__(parent)
@@ -164,10 +187,20 @@ class SettingsDialog(QDialog):
         self.maxb.setValue(int(config["max_backups"]))
         self.maxb.setFixedWidth(110)
         gen.row("Copias por juego", "Las más antiguas se borran solas.", self.maxb, wide=False)
+        gen.section("Discord")
+        self.discord = ToggleSwitch()
+        self.discord.setChecked(bool(config.data.get("discord", True)))
+        gen.row("Mostrar a qué juegas", "Sale «Jugando a Pokémon X con PokeLauncher» si en Discord "
+                                        "compartes tu actividad.", self.discord, wide=False)
         gen.section("Ayuda")
         guide_btn = button("Ver la guía")
         guide_btn.clicked.connect(self._guide)
         gen.row("Guía rápida", "Cómo empezar y para qué sirve cada pestaña.", guide_btn, wide=False)
+        if shortcut.available():
+            link_btn = button("Crear")
+            link_btn.clicked.connect(self._shortcut)
+            gen.row("Acceso directo", "Abre PokeLauncher desde el Escritorio, con su logo.", link_btn,
+                    wide=False)
         gen.finish()
 
         # --- Emuladores ---
@@ -255,6 +288,15 @@ class SettingsDialog(QDialog):
         gfx.row("Resolución", "", self.n3ds_scale, wide=False)
         gfx.row("Filtro de texturas", "Suaviza las texturas al subir la resolución.",
                 self.n3ds_filter, wide=False)
+        self.switch_level = QComboBox()
+        for key, (text, _values) in switch_graphics.LEVELS.items():
+            self.switch_level.addItem(text, key)
+        self.switch_level.setCurrentIndex(max(0, self.switch_level.findData(g["switch_level"])))
+        self.switch_level.setFixedWidth(260)
+        gfx.section("Pokémon Espada y Escudo, con Ryujinx")
+        gfx.row("Calidad de imagen", "Más resolución, bordes suaves y texturas más nítidas. Pide más a tu "
+                                     "tarjeta gráfica: si va a tirones, baja un nivel. No afecta a otros "
+                                     "juegos.", self.switch_level, wide=False)
         gfx.finish()
 
         # --- Online ---
@@ -334,6 +376,9 @@ class SettingsDialog(QDialog):
         fl.addWidget(save)
         root.addWidget(foot)
 
+    def _shortcut(self):
+        make_shortcut(self)
+
     def _guide(self):
         from .guide import GuideDialog
         dlg = GuideDialog(self.config, self)
@@ -384,13 +429,14 @@ class SettingsDialog(QDialog):
         c["backups_dir"] = self.backups.text()
         c["auto_backup"] = self.auto.isChecked()
         c["max_backups"] = self.maxb.value()
+        c["discord"] = self.discord.isChecked()
         c["azahar_user_dir"] = self.azahar.text()
         c["randomizer_dir"] = self.rando_dir.text()
         c["pkhex_path"] = self.pkhex.text()
         c["cia_decryptor"] = self.cia_tool.text()
         c["update_check"] = self.update_check.isChecked()
         c["update_repo"] = self.update_repo.text().strip()
-        c.pop("update_token", None)          # ya no se usa (el repositorio es público)
+        c.data.pop("update_token", None)     # ya no se usa (el repositorio es público)
         c["random_dir"] = self.random_dir.text()
         c["radmin_al_salir"] = self.radmin_exit.currentData()
         from .. import netsetup
@@ -405,6 +451,7 @@ class SettingsDialog(QDialog):
             "ds_scale": self.ds_scale.currentData(),
             "3ds_scale": self.n3ds_scale.currentData(),
             "3ds_texture_filter": self.n3ds_filter.currentData(),
+            "switch_level": self.switch_level.currentData(),
         }
         c.save()
         super().accept()
@@ -422,7 +469,7 @@ class BackupsDialog(QDialog):
     def __init__(self, game: Game, config: Config, parent=None, can_restore: bool = True):
         super().__init__(parent)
         self.game, self.config = game, config
-        self.setWindowTitle(f"Copias de {game.title}")
+        self.setWindowTitle(f"Copias de {game.shown}")
         theme.dark_title_bar(self)
         self.setMinimumSize(600, 500)
         lay = QVBoxLayout(self)
@@ -436,7 +483,7 @@ class BackupsDialog(QDialog):
         txt = QVBoxLayout()
         txt.setSpacing(4)
         txt.addWidget(label("Copias de la partida", "h1"))
-        txt.addWidget(label(game.title, "muted"))
+        txt.addWidget(label(game.shown, "muted"))
         txt.addStretch(1)
         head.addLayout(txt, 1)
         lay.addLayout(head)
@@ -504,7 +551,9 @@ class BackupsDialog(QDialog):
         ok = QMessageBox.question(
             self, "Restaurar partida",
             f"¿Restaurar la copia del {b.label}?\n\n"
-            "Tu partida actual se guardará antes en otra copia, por si acaso.")
+            "Tu partida actual se guardará antes en otra copia, por si acaso."
+            + ("\n\nEl juego original y sus versiones randomizadas usan la misma partida: cambia en todos."
+               if saves.shares_save(self.game) else ""))
         if ok != QMessageBox.Yes:
             return
         try:

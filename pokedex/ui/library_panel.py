@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFrame, QH
                                QLineEdit, QMenu, QScrollArea, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
-from .. import cia, saves
+from .. import cia, rando_edit, saves, switch
 from ..catalog import PLATFORMS, ROMAN
 from ..config import expand
 from ..panel import store as panel_store
@@ -18,8 +18,8 @@ from ..romscan import Game
 from . import covers, icons, panel_session, theme
 from .util import open_in_explorer
 from .widgets import (CutPanel, GameCardDelegate, GameGrid, GameListModel, LinkButton, SideItem,
-                      ToggleSwitch, button, chip, cover_pixmap, icon_button, label, repolish, short_title,
-                      subtitle)
+                      ToggleSwitch, button, chip, cover_pixmap, display_title, icon_button, label, repolish,
+                      short_title, subtitle)
 
 
 class DetailPanel(CutPanel):
@@ -145,7 +145,10 @@ class LibraryMixin:
         self.d_chips.addStretch(1)
         self.d_info = label("", wrap=True, rich=True)
         self.d_info.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-        self.d_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.d_info.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.LinksAccessibleByMouse)
+        self.d_info.linkActivated.connect(
+            lambda link: {"opciones": self.show_rando_options, "nombre": self.rename_random}.get(
+                link, self.choose_save_dir)())
 
         self.play_btn = button("Jugar", "play", "primary", "lg")
         self.play_btn.setFixedHeight(54)
@@ -265,7 +268,7 @@ class LibraryMixin:
                 continue
             if platform != "all" and g.platform != platform:
                 continue
-            if text and text not in g.title.lower() and text not in g.rom_path.name.lower():
+            if text and text not in f"{g.title} {g.name}".lower() and text not in g.rom_path.name.lower():
                 continue
             shown.append(g)
 
@@ -329,12 +332,12 @@ class LibraryMixin:
             return
         side = self.detail.cover_side()
         self.d_cover.setPixmap(cover_pixmap(game, side, side))
-        self.d_title.setText(short_title(game))
-        role = "display" if len(short_title(game)) <= 16 else "h1"
+        self.d_title.setText(display_title(game))
+        role = "display" if len(display_title(game)) <= 16 else "h1"
         if self.d_title.property("role") != role:
             self.d_title.setProperty("role", role)
             repolish(self.d_title)
-        self.d_sub.setText(subtitle(game))
+        self.d_sub.setText(f"{short_title(game)}. {subtitle(game)}" if game.name else subtitle(game))
         chips = [("Sin instalar", "warn")] if game.is_cia else []
         for i, (text, kind) in enumerate(chips):
             self.d_chips.insertWidget(i, chip(text, kind))
@@ -356,11 +359,15 @@ class LibraryMixin:
                     f"white-space:nowrap'>{lab}</td><td style='padding:4px 0'>{value}</td></tr>")
 
         if found:
-            save_txt = ", ".join(p.name for p in found)
-        elif expected:
+            save_txt = "Encontrada en Ryujinx" if game.platform == "switch" and not gcfg.get("save_dir") \
+                else ", ".join(p.name for p in found)
+        elif expected or (game.platform == "switch" and switch.ryujinx_exe(self.config)
+                          and not saves.switch_saves(game, self.config)):
             save_txt = "Se crea al guardar en el juego"
         else:
-            save_txt = bad("Sin carpeta. Elígela en ⋯")
+            many = game.platform == "switch" and saves.switch_saves(game, self.config)
+            save_txt = bad(f"{'Hay varias' if many else 'Sin carpeta'}. <a href='carpeta' "
+                           f"style='color:{theme.DANGER}'>Elegir carpeta</a>")
         if gcfg.get("save_dir"):
             save_txt += f" <span style='color:{theme.FAINT}'>(carpeta propia)</span>"
         last = backups[0].label if backups else "ninguna"
@@ -370,10 +377,14 @@ class LibraryMixin:
         rows = ""
         if game.randomized:
             r = game.rando
-            rows += (row("Semilla", r.get("seed", "?"))
+            rows += (row("Nombre", f"<a href='nombre' style='color:{theme.TEXT}'>"
+                                    f"{'Cambiar' if game.name else 'Ponerle uno'}</a>")
+                     + row("Semilla", r.get("seed", "?"))
                      + row("Preset", r.get("preset", "?"))
+                     + row("Opciones", f"<a href='opciones' style='color:{theme.TEXT}'>Ver o editar</a>")
                      + row("Creada", datetime.fromisoformat(r["created"]).strftime("%d/%m/%Y %H:%M")
-                           if r.get("created") else "?"))
+                           if r.get("created") else "?")
+                     + (row("Editada", rando_edit.edited_text(r)) if rando_edit.edited_text(r) else ""))
         if game.is_cia:
             c = game.cia
             extras = [x for x in cia.related(c, cia.find_cias(self.config["roms_dir"]))
@@ -440,6 +451,10 @@ class LibraryMixin:
                        lambda: open_in_explorer(g.rom_path, select=True))
         if g.randomized:
             menu.addSeparator()
+            menu.addAction("Cambiar nombre…", self.rename_random)
+            menu.addAction("Ver o editar sus opciones…", self.show_rando_options)
+            if rando_edit.has_previous(g.rom_path):
+                menu.addAction("Volver a la ROM de antes de editar…", self.undo_rando_edit)
             log = Path(str(g.rom_path) + ".log")
             a = menu.addAction("Ver registro de la randomización",
                                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(log))))

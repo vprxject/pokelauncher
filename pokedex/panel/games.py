@@ -1,12 +1,14 @@
 """Lo que el panel sabe de cada juego: gimnasios con su límite de nivel y nombres de Pokémon.
 
-El límite es el nivel más alto del equipo de cada líder en el juego original. En una ROM
-randomizada o un hack puede no coincidir: por eso se puede cambiar en cada partida de locke.
+El límite es el nivel más alto del equipo de cada líder en el juego original. Si la ROM se ha
+randomizado aquí con otros niveles, `gyms` los cuenta igual que el randomizer. En un hack puede no
+coincidir: por eso se puede cambiar en cada partida de locke.
 """
 from __future__ import annotations
 
 import functools
 import json
+import math
 import unicodedata
 from pathlib import Path
 
@@ -26,10 +28,44 @@ def known(key: str | None) -> bool:
     return (key or "") in _gyms()
 
 
-def gyms(key: str | None) -> list[dict]:
-    """Los del juego; si no lo conocemos, ocho sin nombre ni límite."""
+def gyms(key: str | None, percent: int = 0) -> list[dict]:
+    """Los del juego; si no lo conocemos, ocho sin nombre ni límite.
+
+    `percent`: cuánto cambia el randomizado los niveles de los entrenadores."""
     known = _gyms().get(key or "")
-    return [dict(g) for g in known] if known else blank_gyms(8)
+    if not known:
+        return blank_gyms(8)
+    out, top = [dict(g) for g in known], 0
+    if percent:
+        for g in out:
+            # Las pruebas de Alola acaban en un dominante, que no es de un entrenador: no cambia.
+            # Para que el límite no baje al llegar a una, nunca es menor que el anterior
+            level = g["limite"] if g.get("tipo") == "prueba" else trainer_level(key, g["limite"], percent)
+            g["limite"] = top = max(top, level)
+    return out
+
+
+def trainer_level(key: str | None, level: int, percent: int) -> int:
+    """El nivel que deja el randomizer. Espada y Escudo quitan los decimales (`swsh.py`); el
+    Universal Pokémon Randomizer redondea."""
+    new = int(level * (100 + percent) / 100) if key in ("sword", "shield") else \
+        math.floor(level * (1 + percent / 100) + .5)
+    return max(1, min(100, new))
+
+
+def percent_of(game) -> int:
+    """El «Modificar niveles» de los entrenadores con el que se creó esta ROM.
+
+    0 si no se sabe: con una cadena de ajustes pegada, el launcher no ve las opciones."""
+    if not getattr(game, "randomized", False):
+        return 0
+    values = game.rando.get("values") if isinstance(game.rando, dict) else None
+    if not isinstance(values, dict):
+        return 0
+    try:
+        return max(-50, min(100, int(values.get("TrainersLevelModifier") or 0)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def step_name(i: int, kind: str = "gimnasio") -> str:

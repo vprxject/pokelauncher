@@ -160,6 +160,17 @@ def blocks(save: bytes, want: set[int]) -> dict[int, bytes] | None:
     return out
 
 
+def trainer_at(raw: bytes, i: int, code: int) -> int | None:
+    """El número de entrenador si en `i` están los datos del jugador de Espada o Escudo."""
+    if i < 0 or i + 0x110 > len(raw) or raw[i + 164] != code or raw[i + 165] > 1 \
+            or not 1 <= raw[i + 167] <= 10:                      # juego, aspecto e idioma
+        return None
+    name = struct.unpack_from("<13H", raw, i + 0xB0)
+    if 0 not in name[1:] or any(c < 32 for c in name[:name.index(0)]) or not name[0]:
+        return None
+    return struct.unpack_from("<I", raw, i + 160)[0] or None
+
+
 # --- cada juego ---------------------------------------------------------------------------------
 @dataclass(frozen=True)
 class Game:
@@ -172,6 +183,8 @@ class Game:
     slot: int                          # lo que ocupa un hueco de una caja
     spot: tuple[int, int] | None = None      # equipo y cajas en la memoria: solo una pista
     fight: tuple[int, ...] = ()        # fichas de un combate: otra pista
+    slots: tuple[int, int] | None = None     # el equipo de verdad (sitio y salto): otra pista
+    who: int = 0                       # los datos del entrenador en la memoria: otra pista
     facts: dict[str, int] = field(default_factory=dict, hash=False)
     file: str = "main"
     size: tuple[int, ...] = ()         # las que no van por bloques se reconocen por el tamaño
@@ -180,7 +193,7 @@ class Game:
 def _eb(code):
     return Game(EB, code, (0xF25C070E, 160, 164), 0x2985FE5D, 0x0D66012C, 32, 0x158,
                 spot=(0x450C68B0, 0x45075880),
-                fight=(0x8FE9D5E0, 0x8FEB5EF0),
+                fight=(0x8FE9D5E0, 0x8FEB5EF0), slots=(0x4C4296C0, 0x290), who=0x45068F18,
                 facts={"medallas": 0x1B882B09, "salón": 0xE2F6E456, "tarjeta": 0x874DA6FA})
 
 

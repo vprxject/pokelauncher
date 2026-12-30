@@ -138,8 +138,8 @@ def relaunch(dst: Path):
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     if pyw.exists():
         subprocess.Popen([str(pyw), "main.py"], cwd=str(dst), creationflags=flags, close_fds=True)
-    elif sys.platform == "win32" and (dst / "iniciar.bat").exists():
-        subprocess.Popen(["cmd.exe", "/c", "iniciar.bat"], cwd=str(dst), creationflags=flags,
+    elif sys.platform == "win32" and (dst / "Abrir PokeLauncher.bat").exists():
+        subprocess.Popen(["cmd.exe", "/c", "Abrir PokeLauncher.bat"], cwd=str(dst), creationflags=flags,
                          close_fds=True)
 
 

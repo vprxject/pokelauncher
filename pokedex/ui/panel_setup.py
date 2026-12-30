@@ -123,12 +123,19 @@ class PanelSetupDialog(QDialog):
 
         f.section("Gimnasios y límite de nivel")
         self.how = Combo()
-        for key, text in (("actual", "Los que hay ahora"), ("juego", "Los del juego original"),
+        pct = games.percent_of(self.game) if games.known(self._key()) else 0
+        for key, text in (("actual", "Los que hay ahora"),
+                          ("rom", f"Los de tu ROM randomizada ({pct:+d} %)"),
+                          ("juego", "Los del juego original"),
                           ("8", "8 sin nombre"), ("16", "16 sin nombre"), ("0", "Ninguno")):
+            if key == "rom" and not pct:
+                continue
             if key != "juego" or games.known(self._key()):
                 self.how.addItem(text, key)
         self.how.activated.connect(self._gyms_changed)
-        f.row("Lista", "El límite de cada uno es el nivel más alto de su equipo en el juego "
+        f.row("Lista", f"El límite de cada uno es el nivel más alto de su equipo. Tu ROM cambia los "
+              f"niveles de los entrenadores un {pct:+d} %, y ya está contado. Puedes cambiarlos aquí."
+              if pct else "El límite de cada uno es el nivel más alto de su equipo en el juego "
               "original. En una ROM randomizada puede ser otro: cámbialo aquí.", self.how)
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["", "Nombre", "Lugar", "Límite"])
@@ -180,7 +187,8 @@ class PanelSetupDialog(QDialog):
         how = self.how.currentData()
         self.pictures.clear()
         self._fill_gyms(self.run.s["gimnasios"] if how == "actual" else games.gyms(self._key())
-                        if how == "juego" else games.blank_gyms(int(how)))
+                        if how == "juego" else games.gyms(self._key(), games.percent_of(self.game))
+                        if how == "rom" else games.blank_gyms(int(how)))
 
     def _fill_gyms(self, gyms: list[dict]):
         self.gyms = [dict(g) for g in gyms]
@@ -232,6 +240,7 @@ class PanelSetupDialog(QDialog):
     def _switch(self, _i: int):
         try:
             self.run, _ = store.open_run(Path(self.runs.currentData()))
+            self.run.follow_levels(games.percent_of(self.game))
         except state.StateError as e:
             QMessageBox.warning(self, "Partida de locke", str(e))
         self.build()

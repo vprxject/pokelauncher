@@ -19,10 +19,11 @@ from pathlib import Path
 from .config import Config, expand
 
 DEFAULT_GRAPHICS = {
-    "gba_shader": "agb001",   # nombre de la carpeta sin ".shader"; "" = sin shader
+    "gba_shader": "",         # nombre de la carpeta sin ".shader"; "" = sin shader
     "ds_scale": 3,            # 1 = nativa (renderizador por software)
     "3ds_scale": 3,
     "3ds_texture_filter": 0,
+    "switch_level": "ryujinx",  # Espada y Escudo: ver switch_graphics.py
 }
 
 TEXTURE_FILTERS = ["Ninguno", "Anime4K", "Bicubic", "ScaleForce", "xBRZ", "MMPX"]
@@ -149,6 +150,9 @@ def apply_azahar(config: Config) -> bool:
     changed |= set_values(ini, "UI", {
         "confirmClose\\default": "false",
         "confirmClose": "false",
+        # En Discord sale lo del launcher (o nada, si lo quitas en Ajustes), no las dos cosas
+        "enable_discord_presence\\default": "false",
+        "enable_discord_presence": "false",
     })
     return changed
 

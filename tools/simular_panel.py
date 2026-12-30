@@ -2,6 +2,7 @@
 
     python tools/simular_panel.py [--caso normal] [--ancho 480] [--alto 1013]
     python tools/simular_panel.py --fotos CARPETA     una imagen de cada caso y tamaño
+    python tools/simular_panel.py --diseno sword:shiny [moon:normal …]   con ese diseño, sin desbloquear nada
 """
 from __future__ import annotations
 
@@ -16,9 +17,10 @@ from PySide6.QtCore import QTimer                                               
 from PySide6.QtWidgets import (QApplication, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout,      # noqa: E402
                                QWidget)
 
-from pokedex.panel import simulator, store                                                 # noqa: E402
+from pokedex.catalog import BY_KEY                                                  # noqa: E402
+from pokedex.panel import designs, simulator, store                                                 # noqa: E402
 from pokedex.panel.state import ALIVE, FAINTED, FALLEN, TEAM_MAX                                # noqa: E402
-from pokedex.ui import theme                                                        # noqa: E402
+from pokedex.ui import panel_styles, theme                                          # noqa: E402
 from pokedex.ui.panel_sheets import PanelView                                       # noqa: E402
 from pokedex.ui.widgets import Combo, button                                        # noqa: E402
 
@@ -29,7 +31,7 @@ SIZES = ((480, 1013), (435, 613), (480, 570), (320, 940), (320, 520), (44, 940))
 class Bench(QWidget):
     """A la izquierda, lo que haría el lector automático; a la derecha, el panel."""
 
-    def __init__(self, case: str, w: int, h: int):
+    def __init__(self, case: str, w: int, h: int, design: str = ""):
         super().__init__()
         self.setWindowTitle("Simulador del panel de locke")
         lay = QHBoxLayout(self)
@@ -38,6 +40,16 @@ class Bench(QWidget):
         cases.addItems(simulator.CASES)
         cases.setCurrentText(case)
         cases.currentTextChanged.connect(lambda c: self.view.set_run(simulator.demo(c)))
+        side.addWidget(QLabel("Diseño del panel"))
+        self.designs = Combo()
+        styled = [f"{key}:{v}" for key in BY_KEY for v in designs.VARIANTS]
+        for x in ("", *(x for x in styled if x == design or panel_styles.style(x))):
+            self.designs.addItem(designs.title(x), x)
+        self.designs.setCurrentIndex(self.designs.findData(design))
+        self.designs.currentIndexChanged.connect(
+            lambda _: self.view.board.set_design(self.designs.currentData()))
+        side.addWidget(self.designs)
+        side.addWidget(QLabel("Partida de mentira"))
         side.addWidget(cases)
         self.steps = (("Sube de nivel", self.level),
                       ("Sube todo el equipo", self.levels),
@@ -78,7 +90,9 @@ class Bench(QWidget):
         side.addStretch(1)
         lay.addLayout(side)
         self.view = PanelView(simulator.demo(case), dict(PREFS))
+        self.view.board.set_design(design)
         self.view.setFixedSize(w, h)
+        self.view.order.connect(lambda what, on: what == "strip" and self.view.setFixedWidth(44 if on else w))
         lay.addWidget(self.view)
 
     @property
@@ -173,14 +187,24 @@ class Bench(QWidget):
         self.send(simulator.something(self.run))
 
 
-def photos(folder: Path):
+def a_design(text: str) -> str:
+    key, _, variant = text.partition(":")
+    variant = variant or designs.NORMAL
+    if key not in BY_KEY or variant not in designs.VARIANTS:
+        raise argparse.ArgumentTypeError(f"«{text}» no es un diseño. Ejemplo: sword:shiny")
+    return f"{key}:{variant}"
+
+
+def photos(folder: Path, cases=simulator.CASES, sizes=SIZES, design: str = ""):
     folder.mkdir(parents=True, exist_ok=True)
-    for case in simulator.CASES:
-        for w, h in SIZES:
-            view = PanelView(simulator.demo(case), {**PREFS, "strip": w < 100})
+    name = design.replace(":", "-") + "-" if design else ""
+    for case in cases:
+        for w, h in sizes:
+            view = PanelView(simulator.demo(case), {**PREFS, "strip": w < 100, "live": False})
+            view.board.set_design(design)
             view.board.graves_open = case == "caidos"
             view.resize(w, h)
-            view.grab().save(str(folder / f"{case}-{w}x{h}.png"))
+            view.grab().save(str(folder / f"{name}{case}-{w}x{h}.png"))
             view.detach()
             view.deleteLater()
 
@@ -191,14 +215,16 @@ def main():
     ap.add_argument("--ancho", type=int, default=480)
     ap.add_argument("--alto", type=int, default=900)
     ap.add_argument("--fotos", type=Path)
+    ap.add_argument("--diseno", type=a_design, nargs="+", default=[""], metavar="JUEGO:VARIANTE")
     a = ap.parse_args()
     app = QApplication(sys.argv[:1])
     theme.apply(app)
     if a.fotos:
-        photos(a.fotos)
+        for design in a.diseno:
+            photos(a.fotos, design=design)
         return
     room = app.primaryScreen().availableGeometry().height() - 60        # que se vea hasta el PC de abajo
-    bench = Bench(a.caso, a.ancho, min(a.alto, room))
+    bench = Bench(a.caso, a.ancho, min(a.alto, room), a.diseno[0])
     bench.show()
     sys.exit(app.exec())
 

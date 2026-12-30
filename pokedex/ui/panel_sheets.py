@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
+                               QScrollArea, QVBoxLayout, QWidget)
 
-from ..panel import games, sonidos, watcher
+from ..panel import designs, games, sonidos, watcher
 from ..panel.state import FAINTED, FALLEN, KINDS, TEAM_MAX, Run, name_of
-from . import theme
+from . import panel_designs, theme
 from .panel_board import LOW, Board
 from .widgets import ToggleSwitch, button, icon_button, label
 
@@ -173,6 +174,13 @@ class Sheet(QFrame):
         return self.add(b)
 
 
+    def shiny(self, on: bool = False) -> ToggleSwitch:
+        sw = ToggleSwitch()
+        sw.setChecked(on)
+        self.line("Variocolor", sw, "Si acabas el juego con uno en el equipo, ganas el diseño shiny del panel")
+        return sw
+
+
 class SpeciesField(QWidget):
     """Nombre del Pokémon con sugerencias debajo. También vale su número."""
     picked = Signal()
@@ -235,6 +243,7 @@ class AddSheet(Sheet):
         top = max((m["nivel"]["valor"] for m in run.s["equipo"]), default=5)
         self.level = Stepper(top, 1, 100)
         self.line("Nivel", self.level)
+        self.bright = self.shiny()
         self.route = self.add(self.field("Ruta o lugar de la captura (opcional)"))
         self.go = self.action("Añadir", self.save, "plus", "primary")
         self.species.picked.connect(self.nick.setFocus)
@@ -257,7 +266,7 @@ class AddSheet(Sheet):
             self.keyboard.emit(self.species.edit)
             return
         self.run.apply({"tipo": "entra", "especie": dex, "mote": nick, "nivel": self.level.value,
-                        "ruta": self.route.text().strip()})
+                        "variocolor": self.bright.isChecked(), "ruta": self.route.text().strip()})
         self.closed.emit()
 
 
@@ -272,6 +281,8 @@ class MonSheet(Sheet):
         self.nick = self.add(self.field("Mote", m["mote"]["valor"], 24))
         self.level = Stepper(m["nivel"]["valor"], 1, 100)
         self.line("Nivel", self.level)
+        # Si lo sigue el lector, ya lo sabe él
+        self.bright = None if m["ref"] else self.shiny(m["variocolor"])
         self.action("Guardar", self.save, "check", "primary")
         self.nick.returnPressed.connect(self.save)
         self.body.addSpacing(8)
@@ -306,6 +317,8 @@ class MonSheet(Sheet):
         data = {"mote": self.nick.text().strip() or other, "nivel": self.level.value}
         if dex:
             data["especie"] = dex
+        if self.bright is not None:
+            data["variocolor"] = self.bright.isChecked()
         self._do("datos", **data)
 
     def refresh(self, event):
@@ -472,16 +485,37 @@ class MenuSheet(Sheet):
         width = self.add(Choice([(320, "Estrecho"), (None, "Automático"), (480, "Ancho")],
                                 prefs["width"]))
         width.chosen.connect(lambda v: order("width", v))
+        self.action("Diseño del panel…", lambda: order("designs", None),
+                    tip="Cambia el fondo por el de un juego que hayas completado")
         sw = ToggleSwitch()
         sw.setChecked(prefs["immersive"])
         sw.toggled.connect(lambda on: order("immersive", on))
         self.line("Modo inmersivo", sw, "Tapa el escritorio con un fondo de V Project")
+        toggles = {}
         for text, key, tip in (("Animaciones", "anim", "Estrellas, la bola de captura y lo demás"),
+                               ("Fondo animado", "live", "El fondo del diseño y las llamas de las vidas. "
+                                "Sin «Animaciones», también se para"),
                                ("Sonidos", "sound", "Bajitos, uno para cada cosa que pasa")):
             sw = ToggleSwitch()
             sw.setChecked(prefs[key])
+            toggles[key] = sw
             sw.toggled.connect(lambda on, k=key: order(k, on))
             self.line(text, sw, tip)
+        volume = QSlider(Qt.Horizontal)
+        volume.setRange(0, 100)
+        volume.setSingleStep(5)
+        volume.setPageStep(10)
+        volume.setFixedWidth(120)
+        volume.setValue(sonidos.level(prefs["volume"]))
+        volume.setEnabled(prefs["sound"])
+        # Al soltarlo, no mientras se arrastra: suena una vez, para oír cómo queda, y se guarda
+        volume.sliderReleased.connect(lambda: order("volume", volume.value()))
+        volume.valueChanged.connect(lambda v: volume.isSliderDown() or order("volume", v))
+        toggles["sound"].toggled.connect(volume.setEnabled)
+        self.line("Volumen", volume, "Solo el de los sonidos del panel. El del juego no cambia")
+        self.volume = volume
+        toggles["live"].setEnabled(prefs["anim"])
+        toggles["anim"].toggled.connect(toggles["live"].setEnabled)
         self.action(f"Ocultar ({HIDE_KEYS})", lambda: order("hide", None),
                     tip="Con las mismas teclas vuelve a salir")
         self.title("Locke")
@@ -518,6 +552,43 @@ class MenuSheet(Sheet):
         self.again.setText("Pulsa otra vez: equipo y medallas a cero")
 
 
+class DesignSheet(Sheet):
+    """Elegir el fondo del panel entre los desbloqueados."""
+    chosen = Signal(str)
+
+    def __init__(self, design: str):
+        super().__init__("Diseño del panel")
+        self.design = design
+        self.buttons: dict[str, QPushButton] = {}
+        panel_designs.DesignCache.get().loaded.connect(self._picture)
+        self.build()
+
+    def build(self):
+        self.fresh()
+        self.buttons.clear()
+        have = designs.unlocked()
+        for x in ("", *have):
+            b = self.action(designs.title(x), lambda x=x: self._pick(x))
+            b.setCheckable(True)
+            b.setChecked(x == self.design)
+            b.setStyleSheet("text-align: left;" + (f"border: 2px solid {theme.LIVE};" if x == self.design else ""))
+            b.setIconSize(QSize(64, 36))
+            b.setIcon(QIcon(panel_designs.thumb(x, 64, 36)))
+            self.buttons[x] = b
+        self.body.addSpacing(6)
+        self.note("Completa un juego para desbloquear su diseño. Si acabas con un variocolor en el "
+                  "equipo, el shiny." + ("" if have else " De momento no tienes ninguno."))
+
+    def _pick(self, design: str):
+        self.design = design
+        self.chosen.emit(design)
+        self.build()
+
+    def _picture(self, design: str):
+        if design in self.buttons:
+            self.buttons[design].setIcon(QIcon(panel_designs.thumb(design, 64, 36)))
+
+
 def run_label(s: dict) -> str:
     end = ", terminado" if s["terminado"] else ""
     return (f"{s['nombre'] or KINDS[s['tipo']]}, intento {s['contadores']['intentos']['valor']}"
@@ -534,14 +605,16 @@ def _date(iso: str) -> str:
 class PanelView(QWidget):
     """El tablero y, encima, la hoja que esté abierta."""
     keyboard = Signal(bool, bool)          # (pedirlo o devolverlo, si hay que dárselo al juego)
-    order = Signal(str, object)            # side, width, strip, hide, immersive, anim, sound, run, retry, setup, export
+    order = Signal(str, object)            # side, width, strip, hide, immersive, anim, live, sound, design, run,
+                                           # retry, setup, export
 
     def __init__(self, run: Run, prefs: dict, list_runs=lambda: []):
         super().__init__()
         self.prefs, self.list_runs = prefs, list_runs
         self.board = Board(run, prefs["side"], self)
         self.board.strip = prefs["strip"]
-        self.board.animate = prefs["anim"]
+        self.board.animate, self.board.live = prefs["anim"], prefs["live"]
+        self.board.set_design(designs.usable(prefs.get("design", "")))
         self.board.play = self._sound
         self.board.asked.connect(self._asked)
         self.sheet: Sheet | None = None
@@ -572,7 +645,7 @@ class PanelView(QWidget):
 
     def _sound(self, kind: str):
         if self.prefs["sound"]:
-            sonidos.play(kind)
+            sonidos.play(kind, self.prefs["volume"])
 
     def _asked(self, what: str, who: str):
         run = self._run
@@ -608,14 +681,25 @@ class PanelView(QWidget):
             self.open_sheet(GraveSheet(run, who))
 
     def _order(self, what: str, value):
+        if what == "designs":
+            sheet = DesignSheet(self.board.design)
+            sheet.chosen.connect(lambda x: self._order("design", x))
+            self.open_sheet(sheet)
+            return
+        if what == "design":
+            self.board.set_design(value)
         if what in ("hide", "run", "retry", "setup"):
             self.close_sheet()
         elif what == "anim":
             self.board.animate = value
-        elif what == "sound":
+            self.board.update()
+        elif what == "live":
+            self.board.live = value
+            self.board.update()
+        elif what in ("sound", "volume"):
             self.prefs[what] = value
             if value:
-                sonidos.play("nivel")               # para que oigas cómo suenan
+                self._sound("nivel")                # para que oigas cómo suenan
         self.order.emit(what, value)
 
     def set_strip(self, on: bool):
@@ -631,6 +715,7 @@ class PanelView(QWidget):
         sheet.closed.connect(self.close_sheet)
         sheet.keyboard.connect(self._keyboard)
         self.resizeEvent(None)
+        self.board.covered = True                    # la hoja lo tapa: que no se mueva para nadie
         sheet.show()
         sheet.raise_()
 
@@ -639,6 +724,8 @@ class PanelView(QWidget):
         if sheet:
             sheet.hide()
             sheet.deleteLater()
+            self.board.covered = False
+            self.board.update()
         self._keyboard(None)
 
     def _keyboard(self, field: Field | None):

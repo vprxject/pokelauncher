@@ -22,6 +22,7 @@ from .config import APP_DIR, DATA_DIR, Config, expand
 
 RYU_DIR = APP_DIR / "emuladores" / "Ryujinx"
 KEY_FILES = ("prod.keys", "title.keys")
+EXTRA = ("ExtraData0", "ExtraData1")      # lo que Ryujinx apunta de cada partida
 
 
 def ryujinx_exe(config: Config) -> Path | None:
@@ -76,6 +77,34 @@ def game_saves(exe: Path, title_id: str) -> list[Path]:
         elif not any(owner):
             unsure.append(d)
     return out or unsure
+
+
+def own_saves(exe: Path, title_id: str) -> list[Path]:
+    """Como `game_saves`, pero solo las que seguro son la partida de un usuario en ese juego. Ryujinx
+    guarda ahí también otras cosas del juego (noticias, caché) con el mismo identificador."""
+    out = []
+    try:
+        folders = sorted(d for d in save_dir(exe).iterdir() if d.is_dir() and d.name.isalnum())
+    except OSError:
+        return []
+    for d in folders:
+        who = save_owner(lambda name: (d / name).read_bytes())
+        if who[:8][::-1].hex().upper() == title_id.upper() and who[32] == 1:      # 1 = de un usuario
+            out.append(d)
+    return out
+
+
+def save_owner(read) -> bytes:
+    """De qué juego (8 bytes), de qué usuario y de qué tipo (byte 32) es una partida, según su
+    `ExtraData`; vacío si no lo dice. `read(nombre)` devuelve ese archivo."""
+    for name in EXTRA:
+        try:
+            head = read(name)[:36]
+        except (OSError, KeyError):
+            continue
+        if len(head) == 36 and any(head[:8]):
+            return head
+    return b""
 
 
 def import_keys(exe: Path, prod_keys: Path) -> list[str]:
@@ -324,17 +353,32 @@ def game_version(exe: Path, roms_dir, title_id: str) -> str:
     return m.group(1) if m else ("?" if path else "0")
 
 
-def set_room(exe: Path, passphrase: str) -> bool:
+def set_room(exe: Path, passphrase: str, title_id: str = "") -> bool:
     """Pone Ryujinx en su multijugador por Internet con esa clave: solo se ven entre sí los que
     tienen la misma. Sin P2P pasa por el servidor de Ryujinx, así no hay que tocar ni el router
     ni el firewall. Con Ryujinx cerrado."""
     data = _config(exe)
     if not data:
         return False
-    data.update(multiplayer_mode=1, multiplayer_ldn_passphrase=passphrase,
+    room = dict(multiplayer_mode=1, multiplayer_ldn_passphrase=passphrase,
                 multiplayer_disable_p2p=True, enable_internet_access=False)
-    _write_json(root(exe) / "Config.json", data)
+    _write_json(root(exe) / "Config.json", {**data, **room})
+    own = root(exe) / "games" / title_id.lower() / "Config.json"
+    if title_id and (data := _read_json(own)):       # si el juego tiene la suya, manda esa
+        _write_json(own, {**data, **room})
     return True
+
+
+def no_own_discord(exe: Path, title_id: str):
+    """Quita el aviso de Discord de la Ryujinx que trae el launcher: ya sale el de PokeLauncher (o
+    ninguno, si lo quitas en Ajustes). Con Ryujinx cerrado."""
+    base = root(exe)
+    if base != exe.parent / "portable":
+        return                           # la Ryujinx del usuario no se toca
+    for f in (base / "Config.json", base / "games" / title_id.lower() / "Config.json"):
+        data = _read_json(f)
+        if data.get("enable_discord_integration"):
+            _write_json(f, {**data, "enable_discord_integration": False})
 
 
 # --- mods (versiones randomizadas) ----------------------------------------------------------------

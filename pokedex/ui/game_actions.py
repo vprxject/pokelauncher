@@ -9,13 +9,14 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QTimer
 from PySide6.QtWidgets import (QFileDialog, QMessageBox)
 
-from .. import graphics, logs, pkhex, procs, saves
+from .. import graphics, logs, pkhex, procs, rando_edit, saves
 from ..config import expand
 from ..romscan import Game
 from ..panel import store as panel_store
 from . import switch_dialogs, cia_dialogs, covers, panel_session, theme
 from .dialogs import BackupsDialog
 from .panel_setup import PanelSetupDialog
+from .rando_view import ApplyDialog, RandoOptionsDialog, ask_name
 
 CLOSE_WAIT_MS = 10_000             # lo que se espera al emulador antes de preguntar si se fuerza
 
@@ -94,6 +95,7 @@ class GameActionsMixin:
         proc.finished.connect(lambda *_: self._on_finished(g, proc))
         proc.errorOccurred.connect(lambda err: self._on_error(g, proc, err))
         proc.started.connect(lambda: procs.adopt(proc.processId()))
+        proc.started.connect(lambda: self.discord.started(g, proc.processId()))
         if panel:
             proc.started.connect(lambda: self.open_panel(g))
         self.running[g.id] = proc
@@ -256,6 +258,7 @@ class GameActionsMixin:
         else:
             logs.log.info("Cerrado: %s", game.title)
         self.running.pop(game.id, None)
+        self.discord.finished(game.id)
         close_room = self.closing.pop(game.id, False)
         self.close_panel(game)
         self.model.refresh(game)
@@ -281,6 +284,11 @@ class GameActionsMixin:
             self.statusBar().showMessage(f"No se pudo copiar la partida: {e}", 10000)
             return None
 
+    def save_in_use(self, g: Game) -> bool:
+        """¿Está abierto este juego u otro que usa su misma partida (el original o un random)?"""
+        return g.id in self.running or any(
+            x.id in self.running and saves.same_save(g, x, self.config) for x in self.games)
+
     def backup_current(self):
         g = self.current
         if not g:
@@ -291,7 +299,8 @@ class GameActionsMixin:
                 "No he encontrado la partida de este juego.\n\n"
                 "• GB/GBA/DS: el .sav debe estar junto a la ROM con el mismo nombre.\n"
                 "• 3DS: revisa la carpeta de usuario de Azahar en Ajustes.\n"
-                "• Switch u otros: botón ⋯ › Elegir carpeta de partida.")
+                "• Switch: abre el juego y guarda una vez. Si usas otro emulador o hay varios usuarios en "
+                "Ryujinx, menú ⋯ › Elegir carpeta de partida.")
             return
         path = self._safe_backup(g, "manual")
         if path:
@@ -303,7 +312,7 @@ class GameActionsMixin:
     def open_backups(self):
         if self.current:
             BackupsDialog(self.current, self.config, self,
-                          can_restore=self.current.id not in self.running).exec()
+                          can_restore=not self.save_in_use(self.current)).exec()
             self.show_game(self.current)
 
     def open_pkhex(self, game: Game | None = None):
@@ -317,7 +326,7 @@ class GameActionsMixin:
                 "No encuentro PKHeX. La versión portable lo trae en emuladores/PKHeX; si lo "
                 "tienes en otro sitio, elígelo en Ajustes › Emuladores.")
             return
-        if g.id in self.running:
+        if self.save_in_use(g):
             QMessageBox.warning(
                 self, "El juego está abierto",
                 f"Cierra {g.title} antes de editar la partida: el emulador la sobrescribiría "
@@ -386,6 +395,109 @@ class GameActionsMixin:
             self.config.save()
             self.reload_games()
 
+    # --- el nombre de una randomizada ---------------------------------------
+    def set_random_name(self, g: Game, name: str):
+        """Solo es lo que se ve: el archivo, la partida, las copias y el locke siguen con lo suyo."""
+        cfg = self.config.game(g.id)
+        if name:
+            cfg["name"] = name
+        else:
+            cfg.pop("name", None)
+        self.config.save()
+        g.name = self.rando_page.names[str(g.rom_path)] = name
+        playable = [x for x in self.games if not x.is_cia]
+        self.online_page.set_games(playable)
+        self.ruleta_page.set_games(playable)
+        self.apply_filter()
+
+    def rename_random(self):
+        g = self.current
+        if not g or not g.randomized:
+            return
+        name = ask_name(self, g.name)
+        if name is not None and name != g.name:
+            self.set_random_name(g, name)
+
+    # --- editar una randomizada ---------------------------------------------
+    def show_rando_options(self):
+        """Con qué opciones se creó la randomizada y, si quiere, a editarlas."""
+        g = self.current
+        if not g or not g.randomized:
+            return
+        base, r = rando_edit.original_of(g, self.rando_page.games), g.rando
+        if not rando_edit.saved_values(r) and not r.get("settings_string") or not str(r.get("seed", "")).lstrip("-").isdigit():
+            why = "No se puede editar: no se guardó con qué opciones y semilla se creó."
+        elif not base:
+            why = ("Para editarla hace falta el juego original y no está en tu biblioteca. Ponlo otra vez en tu carpeta "
+                   "de juegos y pulsa F5.")
+        elif self.save_in_use(g):
+            why = "Para editarla, guarda y cierra antes el juego."
+        elif self.rando_page.busy():
+            why = "Se está creando otra ROM. Espera a que termine para editar esta."
+        else:
+            why = ""
+        if RandoOptionsDialog(g, base, why, self).exec() and self.rando_page.edit(g, base):
+            self.tabbar.setCurrentIndex(2)
+
+    def _rando_closed(self, g: Game) -> bool:
+        """Que nadie tenga abierto el juego mientras se cambia su ROM."""
+        while self.save_in_use(g):
+            box = QMessageBox(QMessageBox.Information, "Cierra el juego", f"{g.shown} está abierto. Guarda dentro del "
+                              "juego, ciérralo y pulsa «Ya está cerrado».", parent=self)
+            closed = box.addButton("Ya está cerrado", QMessageBox.AcceptRole)
+            box.addButton("Cancelar", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is not closed:
+                return False
+        return True
+
+    def _copy_before_edit(self, g: Game) -> bool:
+        """Copia de la partida. Sin ella (disco lleno, por ejemplo) no se toca la ROM."""
+        try:
+            saves.create_backup(g, self.config, "editar", skip_if_unchanged=False)
+            return True
+        except OSError as e:
+            logs.log.exception("Editar random: no se pudo copiar la partida")
+            QMessageBox.warning(self, "No se ha cambiado nada", f"No he podido copiar tu partida antes: {e}")
+            return False
+
+    def apply_rando_edit(self, made: Game, base: Game, new, changed, parts, preset, values, string) -> bool:
+        """La ROM editada ya está creada en `new`: enseña qué cambia y, si acepta, la pone en lugar de la suya."""
+        if not ApplyDialog(made, changed, parts, self).exec() or not self._rando_closed(made) \
+                or not self._copy_before_edit(made):
+            return False
+        try:
+            rando_edit.write_sidecar(new, made, base, preset, values, string)
+            rando_edit.replace(made.rom_path, new)
+        except OSError as e:
+            logs.log.exception("Editar random: no se pudo cambiar la ROM")
+            QMessageBox.warning(self, "No se ha cambiado nada", "No he podido cambiar la ROM y se queda la de antes. "
+                                f"Mira si la tiene abierta otro programa o si falta espacio en el disco.\n\n{e}")
+            return False
+        logs.log.info("Editar random: %s cambiada", made.rom_path.name)
+        self.reload_games()
+        return True
+
+    def undo_rando_edit(self):
+        g = self.current
+        if not g or not g.randomized or not rando_edit.has_previous(g.rom_path):
+            return
+        if not self._rando_closed(g) or QMessageBox.question(
+                self, "Volver a la ROM de antes",
+                "¿Volver a la ROM de antes de la última edición?\n\n"
+                "Tu partida sigue por donde vas. La ROM de ahora se guarda, por si quieres volver a ella con este mismo "
+                "botón.\n\nSi quieres también la partida de entonces, está en «Ver copias».") != QMessageBox.Yes \
+                or not self._copy_before_edit(g):
+            return
+        try:
+            rando_edit.go_back(g.rom_path)
+        except OSError as e:
+            logs.log.exception("Editar random: no se pudo volver atrás")
+            QMessageBox.warning(self, "No se ha cambiado nada", f"No he podido cambiar la ROM: {e}")
+            return
+        self.reload_games()
+        self.statusBar().showMessage("Has vuelto a la ROM de antes de editar.", 6000)
+
     def delete_random(self):
         g = self.current
         if not g or not g.randomized or g.id in self.running:
@@ -393,7 +505,7 @@ class GameActionsMixin:
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Warning)
         box.setWindowTitle("Borrar ROM randomizada")
-        box.setText(f"¿Borrar «{g.rom_path.name}»?")
+        box.setText(f"¿Borrar «{g.name or g.rom_path.name}»?")
         box.setInformativeText("Sus copias de seguridad se conservan en la carpeta de copias.")
         only_rom = box.addButton("Borrar ROM", QMessageBox.AcceptRole)
         with_save = box.addButton("Borrar ROM y partida", QMessageBox.DestructiveRole)
@@ -404,7 +516,8 @@ class GameActionsMixin:
         clicked = box.clickedButton()
         if clicked not in (only_rom, with_save):
             return
-        files = [g.rom_path, Path(str(g.rom_path) + ".log"), Path(str(g.rom_path) + ".rando.json")]
+        files = [g.rom_path, Path(str(g.rom_path) + ".log"), Path(str(g.rom_path) + ".rando.json"),
+                 *rando_edit.previous_files(g.rom_path)]
         if clicked is with_save and g.platform not in ("3ds", "switch"):   # ahí es la del original
             files += [p for p in saves.existing_save_paths(g, self.config) if p.is_file()]
         for f in files:
@@ -412,4 +525,6 @@ class GameActionsMixin:
                 f.unlink(missing_ok=True)
             except OSError as e:
                 QMessageBox.warning(self, "No se pudo borrar", f"{f.name}: {e}")
+        if not g.rom_path.exists() and self.config.game(g.id).pop("name", None):
+            self.config.save()
         self.reload_games()

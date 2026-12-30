@@ -15,7 +15,7 @@ PLACES = [
     ("Randomizar", "Crea una versión random de tu juego. La original no se toca."),
     ("Combate online", "Uno crea la sala y pasa la invitación; el otro la pega y entra."),
     ("Ruleta", "Premios y castigos para tus lockes. Se aplican a tu partida."),
-    ("Copias", "Una antes y otra después de jugar. En Switch, elige antes su carpeta en ⋯."),
+    ("Copias", "Una antes y otra después de jugar, para volver atrás. Están en «Ver copias»."),
 ]
 
 

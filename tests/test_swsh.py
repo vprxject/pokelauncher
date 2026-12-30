@@ -1,6 +1,7 @@
 """Randomizer de Espada/Escudo. tests/data/swsh_prueba.zip son datos inventados (hechos con
 flatc): estadísticas, tipos, evoluciones y movimientos al azar. No lleva archivos del juego."""
 import json
+import shutil
 import struct
 import time
 import zipfile
@@ -64,6 +65,106 @@ def test_story_bosses_and_gigantamax_are_kept(romfs):
     assert kinds[:3] == [888, 889, 890]
     team = out["bin/trainer/trainer_poke/trainer_poke_132.bin"]
     assert team[9] and struct.unpack_from("<H", team, 12)[0] in swsh.GMAX
+
+
+def run(romfs, **values):
+    r = swsh.Randomizer(romfs, swsh.SHIELD, 3, {**rnd.default_values(), **values}, quiet)
+    return r, r.run()
+
+
+def test_moves_change_but_not_struggle_or_max(romfs):
+    r, out = run(romfs, RandomizeMovePowers=True, RandomizeMoveTypes=True, RandomizeMoveAccuracies=True)
+    before = {f.name: f.read_bytes() for f in (romfs / "bin/pml/waza").iterdir()}
+    kinds = set()
+    for name, data in ((Path(k).name, v) for k, v in out.items() if "/waza/" in k):
+        a, b = Flat(before[name]), Flat(data)
+        ra, rb = a.root(), b.root()
+        assert b.get(rb, 1, "I") not in (swsh.STRUGGLE, *swsh.MAX_MOVES)
+        kinds.add(b.get(rb, 3, "B"))
+        assert bool(a.get(ra, 6, "B")) == bool(b.get(rb, 6, "B"))         # los de estado, sin potencia
+        for f, fmt in enumerate(swsh.WAZA):
+            if f not in (3, 6, 7):
+                assert a.get(ra, f, fmt) == b.get(rb, f, fmt), (name, f)
+    assert kinds == set(range(18))
+    # y los movimientos por tipo usan los tipos nuevos
+    assert r.moves()[33][0] == Flat(out["bin/pml/waza/waza0033.bin"]).get(
+        Flat(out["bin/pml/waza/waza0033.bin"]).root(), 3, "B")
+
+
+@pytest.mark.parametrize("extra", [{}, {"EvosSimilarStrength": True, "EvosSameTyping": True}])
+def test_random_evolutions_never_loop(romfs, extra):
+    r, out = run(romfs, EvolutionsMod="RANDOM", ChangeImpossibleEvolutions=True, **extra)
+    assert sum("/evolution/" in k for k in out) > 100
+    plain = swsh.Randomizer(romfs, swsh.SHIELD, 3, {}, quiet)
+    assert {k: len(v) for k, v in r.next.items()} == {k: len(v) for k, v in plain.next.items()}
+    for start in r.next:
+        todo, seen = [start], set()
+        while todo:
+            for sp, _lv in r.next.get(todo.pop(), []):
+                assert sp != start and sp not in swsh.FIXED_BOSSES and r.p.present(sp)
+                if sp not in seen:
+                    seen.add(sp)
+                    todo.append(sp)
+
+
+@pytest.mark.parametrize("scope", ["ALL", "BOSS"])
+def test_double_battles(romfs, scope):
+    _r, out = run(romfs, BattleStyleMode="DOUBLE_BATTLE", BattleStyleScope=scope)
+    changed = {k: v for k, v in out.items() if "/trainer_data/" in k}
+    assert changed
+    ids = {int(k[-7:-4]) for k in changed}
+    assert ids <= swsh.IMPORTANT if scope == "BOSS" else ids - swsh.IMPORTANT
+    for k, v in changed.items():
+        poke = k.replace("trainer_data", "trainer_poke")
+        team = out.get(poke) or (romfs / poke).read_bytes()
+        assert v[2] == swsh.DOUBLE and len(team) // 0x20 >= 2
+        assert k not in out or v[3] - (romfs / k).read_bytes()[3] == (
+            len(team) - len((romfs / poke).read_bytes())) // 0x20
+
+
+def test_double_battles_with_the_rival(romfs, tmp_path):
+    """Paul es boss por su clase. Su primer combate y los combates múltiples no cambian."""
+    romfs = Path(shutil.copytree(romfs, tmp_path / "romfs"))
+    folder = romfs / "bin/trainer"
+    for tid, kind, level in ((4, 188, 9), (7, 7, 9), (8, 7, 5), (156, 7, 20)):
+        f = folder / f"trainer_data/trainer_data_{tid:03d}.bin"
+        f.write_bytes(struct.pack("<HBB", kind, 0, 1) + f.read_bytes()[4:])
+        team = bytearray(0x20)
+        struct.pack_into("<HH", team, 10, level, 25)
+        (folder / f"trainer_poke/trainer_poke_{tid:03d}.bin").write_bytes(team)
+    _r, out = run(romfs, BattleStyleMode="DOUBLE_BATTLE", BattleStyleScope="BOSS",
+                  RandomizeHeldItemsForBossTrainerPokemon=True)
+    done = {tid for tid in (4, 7, 8, 156) if f"bin/trainer/trainer_data/trainer_data_{tid:03d}.bin" in out}
+    assert done == {7}
+    assert len(out["bin/trainer/trainer_poke/trainer_poke_007.bin"]) == 0x40
+    assert "bin/trainer/trainer_poke/trainer_poke_004.bin" not in out
+
+
+def ground(data):
+    """(bolas rojas, MT, escondidos, el resto) de la zona de prueba, con sus cantidades."""
+    fb = Flat(GFPack(data).read("a_0202.bin"))
+    zone = fb.deref(fb.refs(fb.root(), 0)[0])
+    red, tms, other = [], [], []
+    for r in fb.refs(zone, 6):
+        t = fb.child(fb.deref(r), 0)
+        s, n = fb.vector(t, 2)
+        name = bytes(fb.b[s:s + n])
+        item = (struct.unpack_from("<Q", fb.b, fb.vector(t, 6)[0])[0], fb.u32(fb.vector(t, 7)[0]))
+        (red if name == swsh.RED_BALL else tms if name == swsh.TM_BALL else other).append(item)
+    hidden = [(fb.get(fb.deref(c), 0, "Q"), fb.get(fb.deref(c), 2, "i"))
+              for r in fb.refs(zone, 19) for c in fb.refs(fb.child(fb.deref(r), 0), 2)]
+    return red, tms, hidden, other
+
+
+@pytest.mark.parametrize("mode", ["SHUFFLE", "RANDOM", "RANDOM_EVEN"])
+def test_field_items(romfs, mode):
+    _r, out = run(romfs, FieldItemsMod=mode)
+    was, now = ground((romfs / swsh.PLACEMENT).read_bytes()), ground(out[swsh.PLACEMENT])
+    assert was[3] == now[3] == [(77, 1)]                         # los objetos clave no se tocan
+    assert was[1] != now[1] and sorted(was[1]) == sorted(now[1])  # todas las MT siguen estando
+    for a, b in ((was[0], now[0]), (was[2], now[2])):
+        assert a != b and set(b) <= set(a)
+        assert mode != "SHUFFLE" or sorted(a) == sorted(b)
 
 
 def test_old_version_is_rejected(romfs, tmp_path):
@@ -146,6 +247,9 @@ def test_from_the_app(romfs, tmp_path, monkeypatch):
     page = w.rando_page
     assert page.current_game().title == "Pokémon Escudo"
     assert page.rows["SwitchRaids"].isEnabled() and not page.rows["TmsMod"].isEnabled()
+    from pokedex.ui import rando_page
+    asked = []
+    monkeypatch.setattr(rando_page, "ask_name", lambda _w, name: asked.append(name) or "Reto de Ana")
     page.start()
     end = time.time() + 60
     while page.busy() and time.time() < end:
@@ -154,7 +258,11 @@ def test_from_the_app(romfs, tmp_path, monkeypatch):
     assert page.last_output and page.last_output.endswith(".pkmod"), page.log.toPlainText()
     made = next(g for g in w.games if g.randomized)
     assert made.title == "Pokémon Escudo" and made.title_id == swsh.SHIELD
+    assert asked == ["Escudo random 1"] and made.name == "Reto de Ana" and "Random" in made.rom_path.name
+    w.config["graphics"] = {"switch_level": "alto"}
     assert switch_dialogs.prepare_launch(w, made) == roms / "Pokemon Shield.xci"
+    own = switch.root(exe) / "games" / swsh.SHIELD.lower() / "Config.json"
+    assert json.loads(own.read_text(encoding="utf-8"))["res_scale"] == 3
     assert (switch.mod_dir(exe, swsh.SHIELD) / "romfs" / swsh.TABLES).is_file()
     original = next(g for g in w.games if not g.randomized)
     assert switch_dialogs.prepare_launch(w, original) == original.rom_path

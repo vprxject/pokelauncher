@@ -578,7 +578,7 @@ class RoulettePage(QWidget):
         self.game_combo.clear()
         self.game_combo.addItem("Elige una partida", None)
         for g in sorted(self.games, key=lambda g: (g.randomized, g.sort_key)):
-            text = g.title + (", random" if g.randomized else "")
+            text = g.name or g.title + (", random" if g.randomized else "")
             self.game_combo.addItem(text, g.id)
             if g.id == keep:
                 self.game_combo.setCurrentIndex(self.game_combo.count() - 1)

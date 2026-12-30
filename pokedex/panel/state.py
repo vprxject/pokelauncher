@@ -88,7 +88,7 @@ def release(d: dict) -> bool:
 
 # --- crear --------------------------------------------------------------------------------
 def new_state(game_id: str, key: str | None, title: str, platform: str,
-              kind: str = "nuzlocke") -> dict:
+              kind: str = "nuzlocke", percent: int = 0) -> dict:
     t = now()
     return {
         "version": VERSION, "id": new_id(), "nombre": "", "creado": t, "cambiado": t,
@@ -97,8 +97,9 @@ def new_state(game_id: str, key: str | None, title: str, platform: str,
         "tipo": kind,
         "reglas": [{"texto": r, "activa": True} for r in RULES[kind]],
         "vidas": {"total": 5, "modo": "caido", "quedan": fact(5)},
-        "gimnasios": [new_gym(g) for g in games.gyms(key)],
-        "limite": {"extra": 0},
+        "gimnasios": [new_gym(g) for g in games.gyms(key, percent)],
+        # `niveles`: el cambio de nivel del randomizado que ya llevan los límites
+        "limite": {"extra": 0, "niveles": percent},
         "equipo": [], "reserva": [], "cementerio": [], "capturas": [], "dudas": [],
         "contadores": {"intentos": fact(1), "derrotas": fact(0)},
         "rival": {"nombre": "", "ganados": 0, "perdidos": 0},
@@ -192,7 +193,8 @@ def clean(raw) -> dict:
             gym["conseguido"] = _fact(x.get("conseguido"), False, bool)
             s["gimnasios"].append(gym)
     lim = raw.get("limite") if isinstance(raw.get("limite"), dict) else {}
-    s["limite"] = {"extra": _num(lim.get("extra"), -99, 99, 0)}
+    s["limite"] = {"extra": _num(lim.get("extra"), -99, 99, 0),
+                   "niveles": _num(lim.get("niveles"), -50, 100, 0)}
     s["equipo"] = [_mon(m) for m in _dicts(raw.get("equipo"))][:TEAM_MAX]
     s["reserva"] = [_mon(m) for m in _dicts(raw.get("reserva"))]
     s["cementerio"] = [{**_mon(m), "donde": _text(m.get("donde")), "cuando": _text(m.get("cuando"))}
@@ -340,6 +342,18 @@ class Run:
             self.s.update(values)
             self._store()
 
+    def follow_levels(self, percent: int):
+        """Pone los límites como los deja el randomizado de esta ROM. Lo cambiado a mano se queda."""
+        was = self.s["limite"]["niveles"]
+        if was == percent:
+            return
+        key = self.s["juego"]["clave"]
+        for g, old, new in zip(self.s["gimnasios"], games.gyms(key, was), games.gyms(key, percent)):
+            if g["nombre"] == old["nombre"] and g["limite"] == old["limite"]:
+                g["limite"] = new["limite"]
+        self.s["limite"]["niveles"] = percent
+        self._store()
+
     def _store(self):
         if self._held is not None:
             self._pending = True
@@ -366,7 +380,7 @@ class Run:
         mark(left, max(0, left["valor"] - 1), origin)
 
     def _on_entra(self, e, origin):
-        """Un Pokémon nuevo en el equipo (o uno que vuelve de la reserva, con "de_reserva")."""
+        """Un Pokémon nuevo en el equipo (o uno que vuelve: "de_reserva" o "del_cementerio")."""
         if len(self.s["equipo"]) >= TEAM_MAX:
             return None
         back = e.get("de_reserva")
@@ -375,6 +389,11 @@ class Run:
             self.s["reserva"].remove(m)
             if m["ref"] in self.s["apartados"]:
                 self.s["apartados"].remove(m["ref"])
+        elif e.get("del_cementerio"):               # lo llevas otra vez contigo, pero sigue caído
+            grave = next(m for m in self.s["cementerio"] if m["id"] == e["del_cementerio"])
+            if self.mon(grave["id"]):
+                return None
+            m = {k: copy.deepcopy(v) for k, v in grave.items() if k not in ("donde", "cuando")}
         else:
             m = _mon(new_mon(int(e.get("especie") or 0), _text(e.get("mote"), 24),
                              _num(e.get("nivel"), 1, 100, 5), origin, _text(e.get("ref"))))
@@ -434,17 +453,22 @@ class Run:
         return f"{name_of(m)} deja el equipo"
 
     def _on_datos(self, e, origin):
-        """Mote, especie o nivel, los que vengan."""
+        """Mote, especie, nivel o si es variocolor, los que vengan."""
         m = self._need(e)
         was, old = name_of(m), m["nivel"]["valor"]
         changed = [k for k, v in (("especie", lambda: _num(e["especie"], 0, 99999, 0)),
                                   ("mote", lambda: _text(e["mote"], 24)),
                                   ("nivel", lambda: _num(e["nivel"], 1, 100, 1)))
                    if k in e and put(m[k], v(), origin)]
+        if "variocolor" in e and bool(e["variocolor"]) != m["variocolor"]:
+            m["variocolor"] = not m["variocolor"]
+            changed.append("variocolor")
         if not changed:
             return None
         if origin == "auto" and "especie" in changed and games.species_name(m["especie"]["valor"]):
             return f"{was} ahora es {games.species_name(m['especie']['valor'])}"
+        if changed == ["variocolor"]:
+            return f"{was} es variocolor" if m["variocolor"] else f"{was} no es variocolor"
         if changed == ["nivel"] and origin == "auto" and m["nivel"]["valor"] > old:
             return f"{was} sube al nivel {m['nivel']['valor']}"
         if changed == ["nivel"]:

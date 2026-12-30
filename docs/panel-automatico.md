@@ -11,6 +11,7 @@ DS, GB y GBC no tienen panel en la primera versión.
 - [Exportar el equipo](#exportar-el-equipo)
 - [Lo que no se puede saber](#lo-que-no-se-puede-saber)
 - [Animaciones y sonidos](#animaciones-y-sonidos)
+- [Diseños](#diseños)
 - [Las demás consolas](#las-demás-consolas)
 
 ## El estado
@@ -37,6 +38,7 @@ Campos (`version: 1`; el código está en `pokedex/panel/state.py`):
 | `vidas` | `total`, `modo` (`caido` o `derrota`) y `quedan` (dato). Hasta 9999; sumar con todas puestas sube también `total`. |
 | `gimnasios` | Lista de `{nombre, lugar, limite, tipo, imagen, conseguido}`. `conseguido` es un dato. `tipo` es `gimnasio`, `prueba`, `gran prueba` o `liga`. |
 | `limite.extra` | Niveles de más o de menos hasta la siguiente medalla. El límite no se guarda: sale del siguiente gimnasio. |
+| `limite.niveles` | Cambio de nivel (%) del randomizado que ya llevan los límites de los gimnasios. Al abrir la partida, si la ROM tiene otro, se ajustan los que no hayas cambiado a mano. |
 | `equipo` | Hasta 6 Pokémon: `id`, `ref`, `variocolor` y los datos `especie`, `mote`, `nivel` y `estado` (`vivo`, `debilitado`, `caido`). |
 | `reserva` | Los que están en el PC. |
 | `cementerio` | Como el equipo, con `donde` y `cuando`. |
@@ -76,8 +78,8 @@ run.apply({"tipo": "datos", "pokemon": mid, "nivel": 24}, "auto")
 
 | Suceso | Campos |
 | --- | --- |
-| `entra` | `especie`, `mote`, `nivel`, `ref`, `ruta`, `variocolor`; o `de_reserva` |
-| `datos` | `pokemon` y los que cambien: `especie`, `mote`, `nivel` |
+| `entra` | `especie`, `mote`, `nivel`, `ref`, `ruta`, `variocolor`; o `de_reserva`; o `del_cementerio` (vuelve al equipo, pero sigue caído) |
+| `datos` | `pokemon` y los que cambien: `especie`, `mote`, `nivel`, `variocolor` |
 | `estado` | `pokemon`, `estado` (`vivo` o `debilitado`). Desde `auto`, `debilitado` pregunta |
 | `cae`, `sigue`, `quita`, `reserva`, `revive`, `donde` | `pokemon` (y `donde`) |
 | `medalla` | `gimnasio` (posición desde 0), `conseguida` |
@@ -176,6 +178,8 @@ especie, PS máximos y PS, juntos. No lleva suma de control, así que hay más c
 - Un resto de otro combate no cuenta hasta que se mueve algo a su lado.
 - El juego calcula el turno entero y luego lo enseña. Hay un grupo de fichas que se adelanta y otro que
   va con la pantalla: se reconoce porque llega a lo mismo más tarde, y solo se cuenta lo que dice él.
+- Ese grupo cambia al empezar el ataque, antes de que se vea el golpe (Escudo real, combate doble). Una
+  bajada de PS espera a lo siguiente que enseñe el juego o, como mucho, 6 segundos.
 - Si el de la pantalla no se encuentra, un cambio se guarda hasta que empieza otro turno, acaba el
   combate o pasan 45 s. Mejor tarde que destripar el golpe.
 - Si un combate acaba sin haberlas encontrado, se buscan los restos y se deja `panel-memoria.bin.gz`.
@@ -203,7 +207,9 @@ objeto que no sirve en combate (Piedra Eterna, Moneda Amuleto…), Showdown no l
 
 ## Lo que no se puede saber
 
-- En una partida recién empezada, el equipo no se encuentra hasta que guardas una vez.
+- En una partida recién empezada, el equipo no se encuentra hasta que guardas una vez, y el panel lo
+  avisa. En Espada y Escudo se busca sin esperar: se lee quién es el jugador y solo valen seis huecos
+  en los que todos sean suyos y estén capturados. Sin comprobar todavía en un juego real.
 - Si pierdes y el juego te cura al instante, puede que el panel no llegue a ver los PS a cero.
 - En un combate de Switch, si no se encuentra la ficha de PS, el cambio sale al terminarlo.
   La ficha está vista en un Escudo real; en los otros juegos, sin comprobar.
@@ -227,9 +233,40 @@ caída, vida perdida o ganada, derrota y Liga. Da igual si lo ha escrito el lect
   animación en marcha, el panel no pinta nada.
 - Los sonidos (`pokedex/assets/sonidos`) son síntesis propia: los hace `tools/hacer_sonidos.py`. Si
   suena la ruleta, el panel se calla.
-- Las dos cosas se quitan por separado en las opciones del panel.
+- Las dos cosas se quitan por separado en las opciones del panel. Ahí está también el volumen, que solo
+  cambia el de los sonidos del panel y se guarda por juego, como lo demás.
 
 Para verlas sin jugar: `python tools/simular_panel.py`, «Verlo todo, seguido».
+
+## Diseños
+
+Al completar un juego se desbloquea su diseño de panel y se pone solo. Completar es superar la Liga; en
+Leyendas Arceus, que no tiene, los cinco señoriales. Si hay un variocolor en el equipo (los caídos cuentan, los
+del PC no) es el `shiny`; si no, el `normal`. Se cambia en las opciones del panel, «Diseño del panel…», y vale
+para cualquier juego.
+
+| Archivo | Qué es |
+| --- | --- |
+| `pokedex/panel/datos/disenos.json` | Las URL: `{"sword": {"normal": "https://…", "shiny": "https://…"}}`. El juego es la clave de `catalog.py`. |
+| `pokedex/panel/datos/estilos.json` | El fondo pintado de cada juego y variante: colores, motivo, qué se mueve, y color, opacidad y tope de los bloques. |
+| `pokedex/panel/designs.py` | Cuándo se gana uno y qué tienes. |
+| `pokedex/ui/panel_designs.py` | Junta el fondo: el pintado y, encima, la imagen descargada. |
+| `pokedex/ui/panel_styles.py` | Los nueve motivos, que comparten varios juegos con otros parámetros, y las luces que se mueven. |
+| `data/panel/disenos.json` | Lo desbloqueado. Aparte de las partidas: un nuevo intento no lo borra. |
+| `data/disenos/` | Las imágenes ya descargadas. Si cambias una URL, se baja la nueva. |
+
+- Sin URL, sin internet o si la imagen falla, sale el fondo pintado. Un juego sin estilo usa un degradado con sus
+  colores.
+- La imagen sale entera y centrada, sin estirarse ni recortarse, encima del fondo, que se ve en lo
+  transparente y en lo que sobra. Vale cualquier proporción.
+- Cada partida de locke da un diseño, el que tocaba al acabar.
+- Deshacer la Liga lo quita solo si se ganó desde que abriste el juego. Que el lector vuelva atrás no lo quita.
+- `tope` es lo más claro que se ve a través de un bloque. Con él, todos los textos pasan de 4,5:1.
+- «Fondo animado», en las opciones del panel, mueve el fondo y las llamas de las vidas. El fondo quieto se pinta una
+  vez por tamaño; encima solo se repinta donde algo se mueve, a unas 22 imágenes por segundo, y menos si al ordenador
+  le cuesta. Se para con el panel oculto, plegado o tapado por una hoja, y espera mientras hay otra animación.
+- Para verlos sin desbloquear nada: `python tools/simular_panel.py --diseno sword:shiny`. Con `--fotos CARPETA`,
+  capturas de todos los casos y tamaños.
 
 ## Las demás consolas
 

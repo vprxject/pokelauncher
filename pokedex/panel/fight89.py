@@ -10,6 +10,9 @@ después. El panel no puede adelantarse: solo cuenta lo que dice el de la pantal
 porque va por detrás. Mientras no se sepa, un cambio se guarda hasta que empieza el turno siguiente
 (para entonces ya se ha visto), acaba el combate o pasa `HOLD`.
 
+El de la pantalla cambia cuando empieza el ataque, antes de que se vea el golpe y baje la barra. Por
+eso una bajada de PS espera además a lo siguiente que enseñe el juego o, como mucho, `STRIKE`.
+
 También quedan restos de combates anteriores: no cuentan hasta que se mueve algo a su lado.
 """
 from __future__ import annotations
@@ -27,6 +30,8 @@ LAG = 0.6                           # s por detrás de los cálculos para ser el
 MEMORY = 90.0                       # s que se recuerda un cálculo que aún no se ha visto
 NEW_TURN = 4.0                      # s sin cálculos que separan un turno del siguiente
 HOLD = 45.0                         # s que se guarda un cambio si no hay otra forma de saberlo
+STRIKE = 6.0                        # s desde que empieza un ataque hasta que se ve caer al que lo recibe
+NEXT = 3.0                          # s mínimos para que otro cambio sea ya de lo siguiente
 KEEP = 8
 
 
@@ -88,6 +93,7 @@ class Fight:
         self.shown: dict[str, tuple[float, int, int, int]] = {}      # cuándo, PS, máximos, experiencia
         self.groups: list[Group] = []
         self.held: dict[str, list[Held]] = {}
+        self.coming: list[tuple[float, str, int, int, int]] = []     # golpes que se están enseñando
         self.started = False                              # acaba de empezar un combate
         self._said: dict[str, list[tuple[float, Group, tuple[int, int]]]] = {}
         self.log: list[str] = []
@@ -183,6 +189,7 @@ class Fight:
                     if a + i not in self.cards:
                         self._new(a + i, ref, shape, self._values(data, i, shape), seen, m, now, base)
         self._watched = regions
+        self._arrive(now, STRIKE)
         for ref in who:
             self._release(ref, now, base)
 
@@ -205,7 +212,7 @@ class Fight:
         c = self.cards[at] = Card(ref, shape, *got, alive=born)
         # Si ha aparecido ahora, el combate empieza; si ya estaba, puede ser de otro
         if born and c.hp != m.hp:
-            self._changed(at, c, now, base, sure=False)
+            self._changed(at, c, now, base, sure=False, was=m.hp)
         if at - base not in self.spots:
             self.spots = [at - base, *self.spots][:KEEP]
             self.log.append(f"combate: ficha de {ref} en +{at - base:#x} ({c.hp}/{c.top}, "
@@ -226,14 +233,14 @@ class Fight:
         c.exp, c.top, c.hp = got
         c.alive = True
         if c.says != before:
-            self._changed(at, c, now, base, sure=True)
+            self._changed(at, c, now, base, sure=True, was=before[0])
         for other, x in self.cards.items():         # las de sus compañeros son del mismo combate
             if not x.alive and abs(other - at) < GROUP:
                 x.alive = True
                 if x.hp != who[x.ref][0].hp:
-                    self._changed(other, x, now, base, sure=False)
+                    self._changed(other, x, now, base, sure=False, was=who[x.ref][0].hp)
 
-    def _changed(self, at: int, c: Card, now: float, base: int, sure: bool):
+    def _changed(self, at: int, c: Card, now: float, base: int, sure: bool, was: int | None):
         g = self._group(at)
         if now - g.last > NEW_TURN:
             g.turn += 1
@@ -251,10 +258,21 @@ class Fight:
         self.log.append(f"combate: {c.ref} {c.hp}/{c.top} en +{at - base:#x}"
                         f"{' (pantalla)' if self._on_screen(g, base) else ''}")
         if self._on_screen(g, base):
-            self.shown[c.ref] = now, c.hp, c.top, c.exp
+            self._arrive(now, NEXT)
+            if was is None or c.hp < was or any(x[1] == c.ref for x in self.coming):
+                self.coming.append((now, c.ref, c.hp, c.top, c.exp))
+            else:
+                self.shown[c.ref] = now, c.hp, c.top, c.exp
             self.held.pop(c.ref, None)
         else:
             self.held.setdefault(c.ref, []).append(Held(g, g.turn, now, c.hp, c.top, c.exp, sure))
+
+    def _arrive(self, now: float, wait: float):
+        """Da por vistos los golpes que empezaron hace `wait` segundos o más."""
+        while self.coming and now - self.coming[0][0] >= wait:
+            when, ref, *what = self.coming.pop(0)
+            self.shown[ref] = when, *what
+            self.log.append(f"combate: {ref} {what[0]}/{what[1]} ya se ha visto, {now - when:.1f} s después")
 
     def _release(self, ref: str, now: float, base: int):
         """Da por visto lo que se guardó en un turno anterior."""

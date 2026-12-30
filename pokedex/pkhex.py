@@ -103,6 +103,8 @@ def save_file(game: Game, config: Config) -> Path | None:
             if p.suffix.lower() in BATTERY_SUFFIXES or game.platform in ("3ds", "switch"):
                 files.append(p)
         elif p.is_dir():
+            if game.platform == "switch" and (p / "0").is_dir():
+                p = p / "0"                          # la que carga Ryujinx; «1» es la de trabajo
             for name in FOLDER_SAVE_NAMES:
                 files.extend(f for f in p.rglob(name) if f.is_file())
             if not files:
@@ -115,8 +117,8 @@ def save_file(game: Game, config: Config) -> Path | None:
 
 def missing_save_hint(game: Game) -> str:
     if game.platform == "switch":
-        return ("Este juego de Switch no tiene carpeta de partida. Elígela en la Biblioteca "
-                "(menú «⋯» › Elegir carpeta de partida).")
+        return ("No encuentro la partida de este juego. Ábrelo y guarda una vez. Si ya habías guardado, "
+                "elige su carpeta en la Biblioteca (menú «⋯» › Elegir carpeta de partida).")
     return ("No hay partida de este juego todavía. Juega y guarda al menos una vez dentro "
             "del juego.")
 

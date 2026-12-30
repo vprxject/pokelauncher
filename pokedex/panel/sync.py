@@ -94,8 +94,7 @@ class Sync:
         if m.ref in self._by_ref("equipo") or m.ref in s["apartados"]:
             return
         stored = self._by_ref("reserva").get(m.ref)
-        if not stored and m.ref in self._by_ref("cementerio"):
-            return
+        grave = self._by_ref("cementerio").get(m.ref)
         if len(s["equipo"]) >= TEAM_MAX:
             # En el juego no caben más de seis: sobra uno apuntado a mano que ahí no está
             extra = next((x for x in s["equipo"] if not x["ref"]), None)
@@ -104,6 +103,7 @@ class Sync:
             kind = "quita" if extra["estado"]["valor"] == FALLEN else "reserva"
             self.run.apply({"tipo": kind, "pokemon": extra["id"]}, "auto")
         self.run.apply({"tipo": "entra", "de_reserva": stored["id"]} if stored
+                       else {"tipo": "entra", "del_cementerio": grave["id"]} if grave
                        else {"tipo": "entra", **self._data(m)}, "auto")
 
     @staticmethod
@@ -118,8 +118,8 @@ class Sync:
             if x is None:
                 continue
             new = {"especie": m.dex, "mote": m.nick, "nivel": m.level}
-            if any(x[k].get("auto") != v for k, v in new.items()):
-                self.run.apply({"tipo": "datos", "pokemon": x["id"], **new}, "auto")
+            if any(x[k].get("auto") != v for k, v in new.items()) or x["variocolor"] != m.shiny:
+                self.run.apply({"tipo": "datos", "pokemon": x["id"], **new, "variocolor": m.shiny}, "auto")
             if m.hp is not None:
                 now = ALIVE if m.hp else FAINTED
                 if x["estado"].get("auto") != now:

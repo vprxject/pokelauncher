@@ -8,11 +8,12 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QMainWindow, QMessageBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import __version__, logs, procs, randomizer, updates
+from .. import __version__, logs, procs, randomizer, shortcut, updates
 from ..catalog import EXTENSIONS
 from ..config import APP_DIR, Config, expand
+from ..discord import DiscordPresence
 from ..romscan import Game, scan, scan_randomized
-from . import covers, theme, update_ui
+from . import covers, dialogs, theme, update_ui
 from .dialogs import SettingsDialog
 from .guide import GuideDialog
 from .online_page import OnlinePage
@@ -33,6 +34,7 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         self.closing: dict[str, bool] = {}       # juegos cerrándose; True: y después, la sala
         self.launched_at = 0.0
         self.panels: dict = {}         # paneles de locke abiertos, por juego
+        self.discord = DiscordPresence(bool(config.data.get("discord", True)), self)
         self.gen_filter: int | str = "all"
         self.mode = "library"          # "library" | "random"
 
@@ -75,6 +77,7 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         self.pages.addWidget(library)
         self.rando_page = RandomizerPage(config, self)
         self.rando_page.randomized.connect(self._on_randomized)
+        self.rando_page.apply_edit = self.apply_rando_edit
         covers.CoverLoader.get().loaded.connect(self._covers_arrived)
         self.rando_page.play_requested.connect(self._play_path)
         self.pages.addWidget(self.rando_page)
@@ -82,7 +85,7 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         self.online_page.launch_requested.connect(lambda g: self.launch(g, panel=False))
         self.online_page.launch_fn = self._launch_for_online
         self.pages.addWidget(self.online_page)
-        self.ruleta_page = RoulettePage(config, self, is_running=lambda g: g.id in self.running)
+        self.ruleta_page = RoulettePage(config, self, is_running=self.save_in_use)
         self.ruleta_page.pkhex_requested.connect(self.open_pkhex)
         self.pages.addWidget(self.ruleta_page)
 
@@ -110,10 +113,12 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         """La guía rápida sale sola una vez, y nunca a quien ya venía jugando."""
         data = self.config.data
         if data.get("guia_vista") or getattr(self, "_updating", False) or not self.isVisible():
+            self.offer_shortcut()
             return
         if any(g.get("last_played") for g in data.get("games", {}).values()):
             data["guia_vista"] = True
             self.config.save()
+            self.offer_shortcut()
             return
         if QApplication.activeModalWidget():         # hay otro aviso: después
             QTimer.singleShot(1000, self.first_guide)
@@ -121,6 +126,25 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         data["guia_vista"] = True
         self.config.save()
         self.open_guide()
+        self.guide.finished.connect(lambda _r: self.offer_shortcut())
+
+    def offer_shortcut(self):
+        """Ofrece una vez el acceso directo con el logo (y otra si dijo que sí y mueve la carpeta)."""
+        asked = self.config.data.get("acceso_directo")
+        if asked in ("no", str(APP_DIR)) or not shortcut.available() \
+                or getattr(self, "_updating", False) or not self.isVisible():
+            return
+        if QApplication.activeModalWidget() or self.running:       # hay otro aviso: después
+            QTimer.singleShot(1000, self.offer_shortcut)
+            return
+        yes = QMessageBox.question(
+            self, "Acceso directo", "¿Creo un acceso directo de PokeLauncher en el Escritorio?\n\n"
+            "Lleva el logo y lo abre igual. También puedes crearlo después en Ajustes › General."
+            + dialogs.shortcut_note()) == QMessageBox.Yes
+        self.config["acceso_directo"] = str(APP_DIR) if yes else "no"
+        self.config.save()
+        if yes:
+            dialogs.make_shortcut(self)
 
     def open_guide(self, parent=None):
         dlg = GuideDialog(self.config, parent or self)
@@ -216,6 +240,10 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         originals = scan(expand(roms_dir) if roms_dir else None,
                          expand(azahar) if azahar else None, rdir)
         self.games = originals + scan_randomized(rdir)
+        for g in self.games:
+            if g.randomized:
+                g.name = self.config.data["games"].get(g.id, {}).get("name", "")
+        self.rando_page.names = {str(g.rom_path): g.name for g in self.games if g.randomized}
         self.header.set_busy(False)
         consoles = len({g.platform for g in originals})
         n_random = len(self.games) - len(originals)
@@ -255,8 +283,11 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         self._update_counts()
         self.apply_filter()
 
-    def _on_randomized(self, path: str):
+    def _on_randomized(self, path: str, name: str):
         self.reload_games()
+        made = next((g for g in self.games if str(g.rom_path) == path), None)
+        if made:
+            self.set_random_name(made, name)
         self.statusBar().showMessage(f"ROM randomizada creada: {Path(path).name}", 8000)
 
     def _play_path(self, path: str):
@@ -266,6 +297,7 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
     def open_settings(self, page: str = ""):
         if SettingsDialog(self.config, self, games=self.games, tool_dirs=self._tool_dirs(),
                           page=page).exec():
+            self.discord.set_enabled(bool(self.config["discord"]))
             self.reload_games()
 
     def resizeEvent(self, event):
@@ -284,7 +316,7 @@ class MainWindow(LibraryMixin, GameActionsMixin, QMainWindow):
         pending = []
         for gid in self.running:
             g = next((x for x in self.games if x.id == gid), None)
-            pending.append(f"• {g.title if g else gid}")
+            pending.append(f"• {g.shown if g else gid}")
         if self.online_page.hosting():
             pending.append("• La sala de combate online")
         if self.rando_page.busy():

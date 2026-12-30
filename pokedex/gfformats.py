@@ -89,6 +89,18 @@ class GFPack:
         # nivel u16, tipo u8, -, tamaño, comprimido, relleno, posición, -
         return struct.unpack_from("<HBxiiIiI", self.data, self.table + i * 0x18)
 
+    def table_names(self, name: str) -> list[str]:
+        """Los nombres de una tabla AHTB (hash, longitud y texto acabado en cero)."""
+        data = self.read(name)
+        if data[:4] != b"AHTB":
+            raise ValueError(f"{name} no es una tabla de nombres")
+        out, pos = [], 8
+        for _ in range(struct.unpack_from("<i", data, 4)[0]):
+            size = struct.unpack_from("<H", data, pos + 8)[0]
+            out.append(data[pos + 10:pos + 10 + size - 1].decode("utf-8"))
+            pos += 10 + size
+        return out
+
     def index(self, name: str) -> int:
         try:
             return self.names[fnv1a(name)]

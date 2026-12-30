@@ -252,7 +252,8 @@ QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled, QPlainTextEdi
 QAbstractSpinBox QLineEdit, QAbstractSpinBox QLineEdit:focus {{ background: transparent; border: none; padding: 0; }}
 QTextBrowser, QTextBrowser:focus {{ border: none; padding: 14px 16px; }}
 QLineEdit[readOnly="true"] {{ background: {SINK}; }}
-QComboBox {{ padding-right: 28px; }}
+/* popup 0: lista normal bajo el campo. Con la otra, en Windows las flechas de desplazar tapaban opciones */
+QComboBox {{ padding-right: 28px; combobox-popup: 0; }}
 QComboBox:focus {{ padding-right: 27px; }}
 QComboBox::drop-down {{ border: none; width: 26px; subcontrol-position: center right; right: 4px; }}
 QComboBox::down-arrow {{ image: url({a}/down.png); width: 12px; height: 12px; }}

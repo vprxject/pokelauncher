@@ -1,5 +1,54 @@
 # Cambios
 
+## v1.9.10 — 31/12/2026
+
+- **Ajustes: «Guardar» vuelve a guardar.** En la 1.9.8 daba un error y no guardaba los cambios.
+- **Diseños del panel.** Al completar un juego se desbloquea el suyo; si acabas con un variocolor en el equipo, el
+  shiny. Se cambian en las opciones del panel y valen para cualquier juego.
+- **Cada diseño tiene su fondo**: 22 juegos, en normal y en shiny, con su color, su dibujo y su movimiento.
+- **Las llamas de las vidas arden**, también en el panel de siempre. Con «Fondo animado», en las opciones del panel, se
+  paran ellas y el fondo.
+- En Switch, el panel se entera cuando cambias Pokémon entre el PC y el equipo.
+- El volumen de los sonidos del panel se puede bajar en sus opciones.
+- En las fichas del panel puedes marcar un Pokémon como variocolor. Si lo apuntaste a mano y luego lo reconoce el
+  lector, ahora también se entera de que lo es.
+- La imagen del Pokémon de cada diseño se descarga de PokeAPI (en GitHub) la primera vez que se ve. Sin internet, sale
+  solo el fondo.
+- **Mejor imagen en Espada y Escudo.** En Ajustes › Gráficos eliges entre tres niveles de resolución, bordes y
+  texturas. Solo cambia esos dos juegos, y si no eliges nada se quedan como los tengas en Ryujinx.
+- **Tu juego, en Discord.** Tus amigos ven «Jugando a Pokémon X con PokeLauncher» y cuánto llevas. Sale si en
+  Discord compartes tu actividad, y se quita en Ajustes › General. No pide tu cuenta ni permisos.
+- **Copias automáticas en Switch.** El launcher encuentra solo la partida en Ryujinx, sin elegir carpeta. Si hay varios
+  usuarios no adivina: te pide la carpeta. PKHeX y la ruleta también la usan.
+- No deja restaurar ni editar una partida si está abierto otro juego que usa la misma, como el original y su random.
+- **Game Boy Advance se ve sin franjas.** El filtro que imita la pantalla original ya no viene puesto. Si ya usabas el
+  launcher se queda como lo tengas: lo quitas o lo pones en Ajustes › Gráficos › Shader.
+- El online de Switch funciona también si le habías puesto a tu juego una configuración propia en Ryujinx.
+- **Para abrirlo, haz doble clic en `Abrir PokeLauncher`**, el único archivo para abrir que hay ahora en la carpeta. Si el
+  zip está sin extraer, has bajado el que no es o falta algo, te dice qué hacer.
+- **Acceso directo con el logo.** Al abrir el launcher te pregunta si lo quieres en el Escritorio. También está en
+  Ajustes › General.
+- Si actualizas desde el launcher, tu `iniciar.bat` sigue en la carpeta y funciona.
+- **La ventana sale antes** si en tu carpeta de juegos hay muchos archivos que no son juegos, como un RomFS extraído.
+- **Randomizar, con 20 opciones nuevas.** Elegir tus tres iniciales, usar solo Pokémon de las generaciones que marques,
+  combates dobles, triples o rotatorios, Pokémon exclusivos del Alto Mando, Modo Desafío, dominantes de
+  Alola y más.
+- **Cada ROM randomizada, con su nombre.** Se lo pones al crearla y lo cambias cuando quieras en su ficha. Solo cambia lo
+  que ves: el archivo, la partida y las copias siguen igual.
+- Si las opciones que marcas no dejan Pokémon suficientes (por ejemplo, ningún inicial de Fuego), el launcher quita la
+  condición que estorba, lo vuelve a intentar y te dice cuál ha sido.
+- Los límites de nivel del panel cuentan el cambio de niveles de los entrenadores de tu ROM randomizada. Los que hayas
+  cambiado tú se quedan. Si la creaste pegando una cadena de ajustes, ponlos a mano.
+- Los combates dobles y los refuerzos a los entrenadores pueden ir en todos los combates o solo en los de bosses:
+  rivales, jefes de los equipos villanos, líderes, Alto Mando y Campeón.
+- **Ver y editar un random ya creado.** En su ficha, «Opciones: Ver o editar» enseña con qué se hizo y te deja cambiarlo
+  en esa misma ROM, sin perder tu partida. Antes de aplicar te dice todo lo que cambia: si no tocas sus opciones, tus
+  Pokémon se quedan como están. Guarda copia de la partida y de la ROM, y se puede volver atrás.
+- **Espada y Escudo** suman combates dobles, evoluciones al azar, objetos del suelo y potencia, tipo y precisión de los
+  movimientos.
+- **Cada juego enseña solo las opciones que admite**, según su versión y su idioma.
+- Randomizador UPR FVX actualizado a la 1.6.4.
+
 ## v1.9.8 — 26/12/2026
 
 - **Panel de locke junto al juego.** Vidas, medallas, límite de nivel, equipo y cementerio al lado del emulador, con

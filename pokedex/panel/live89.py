@@ -13,6 +13,9 @@ guardar. El de verdad son seis huecos reservados de una vez, cada uno por su lad
 distancia: los llenos se reconocen por el Pokémon y los libres por cómo los deja el juego. Quién
 viaja contigo lo dice el último sitio que cambie de los que coincidían con el equipo. Las demás
 copias (la del combate, la de un menú) solo dicen cómo está cada uno.
+
+En una partida recién empezada no hay nada guardado con lo que comparar. En Espada y Escudo se lee
+de la memoria quién es el jugador, y solo valen seis huecos en los que todos sean suyos.
 """
 from __future__ import annotations
 
@@ -45,6 +48,8 @@ GAP_MAX = 0x1800                # lo más separados que pueden estar dos huecos 
 LEAVES = 12                     # lecturas seguidas sin alguien antes de darlo por ido
 STAYS = 3                       # veces que se ve a uno nuevo suelto antes de creérselo
 TRIES = 4
+WHO_NEAR = 0x10000              # hasta dónde se buscan los datos del jugador si no están en su sitio
+FREE_MAX = 50_000               # huecos libres que se apuntan en una búsqueda
 COPIES = 12                     # copias sueltas de un mismo Pokémon que se vigilan
 
 
@@ -95,6 +100,7 @@ class Table:
     apart: bool = False              # huecos sueltos, sin la parte del equipo al lado
     agrees: bool = False             # sus miembros son los del equipo: si cambian, cambia el equipo
     lacks: int = 0
+    late: set[str] = field(default_factory=set)      # ya están en el PC y aquí aún salen
     counted: bool = False            # detrás lleva cuántos son
     raw: bytes = b""
     party: list[Mon] = field(default_factory=list)
@@ -137,6 +143,10 @@ class LiveSwitch:
         self._fresh: dict[int, tuple[Mon, int]] = {}             # nuevos vistos sueltos
         self._tested: dict[int, list[int]] = {}
         self._boxed_now: set[str] = set()
+        self._starts: list[tuple[int, int]] = [game.slots] if game.slots else []     # sin partida guardada
+        self._seen_start = ((), 0)
+        self._starting = 0
+        self._who = [game.who]
         self.save = Save()
         self.blocks: list[Block] = []
         self.tables: dict[int, Table] = {}
@@ -249,7 +259,8 @@ class LiveSwitch:
         box, before = self._box_landmark()
         badge, ahead = self._badge_landmark()
         cards = [(self.fight.head(f), f, m.dex) for m in self.team if (f := self.fight.facts(m))]
-        hits, seen = [], 0
+        libre = self.empty[8:40] if self._new_game else b""
+        hits, free, seen = [], [], 0
         for b in self.blocks:
             for at, size in itertools.chain(self._near(b), self._arena(b), self._used(b)):
                 for off, data in self.mem.chunks(at, size, CHUNK, EDGE):
@@ -257,6 +268,8 @@ class LiveSwitch:
                     for want in heads:
                         hits += [a for a in self._all(data, want, at + off)
                                  if not any(data[a - at - off + 4:a - at - off + 6])]
+                    if len(free) < FREE_MAX:
+                        free += [a - 8 for a in self._all(data, libre, at + off)]
                     for a in self._all(data, box, at + off):
                         self._watch_boxes(a - before)
                     for a in self._all(data, badge, at + off):
@@ -265,6 +278,8 @@ class LiveSwitch:
                         for a in self._all(data, head, at + off):
                             self._card(a, f, dex)
                     yield
+        if free and self._new_game:
+            self._starts = [*self._starts[:1], *self._rows(sorted(set(free)))][:64]
         hits = sorted(set(hits))                     # lo de cerca se mira dos veces
         fresh = [h for h in hits if not any(t.at <= h < t.at + 6 * t.stride for t in self.tables.values())]
         for h in fresh:
@@ -499,6 +514,68 @@ class LiveSwitch:
         seen = any(x.ref == m.ref and x.hp is not None for x in before)
         return replace(m, hp=hp) if 0 < hp < 1000 or not hp and seen else m
 
+    # --- una partida sin guardar todavía
+    @property
+    def _new_game(self) -> bool:
+        return bool(self.game.who) and not self.team and not self.saved
+
+    def _rows(self, free: list[int]) -> list[tuple[int, int]]:
+        """Dónde puede empezar un equipo a medio llenar, según los huecos libres: (sitio, salto)."""
+        have, out = set(free), {}
+        for i, a in enumerate(free):
+            for b in free[i + 1:i + 6]:
+                d = b - a
+                if d > GAP_MAX:
+                    break
+                if d < self.kind.stored or a - d in have:
+                    continue
+                n = 2
+                while n < 6 and a + n * d in have:
+                    n += 1
+                if n < 6:
+                    out[a - (6 - n) * d - self.base, d] = n
+        return sorted(out, key=lambda x: -out[x])
+
+    def _players(self) -> set[int]:
+        """El número de entrenador del jugador, sacado de la memoria del juego."""
+        def look():
+            found = {pkm89.trainer_at(self.mem.read(self.base + x, 0x110), 0, self.game.code) for x in self._who}
+            return found - {None}
+        if not look() and not self._starting % 20:
+            first = self.game.who - WHO_NEAR
+            raw = self.mem.read(self.base + first, 2 * WHO_NEAR)
+            self._who = [self.game.who] + [first + i for i in range(0, len(raw) - 0x110, 8)
+                                           if pkm89.trainer_at(raw, i, self.game.code)][:8]
+        return look()
+
+    def _begin(self):
+        """El primer equipo, sin partida guardada. Todos tienen que ser del jugador y estar capturados,
+        y los huecos de detrás, libres como los deja el juego: así no se cuela el de un rival."""
+        players = self._players()
+        self._starting += 1
+        for at, stride in self._starts if players else ():
+            t = Table(self.base + at, stride, apart=True)
+            raw = self._raw(t)
+            party = self._party(raw, t) if raw else None
+            n = self.kind.stored
+            if not party or any(raw[i * stride:i * stride + n] != self.empty for i in range(len(party), 6)):
+                continue
+            owner = party[0].owner
+            if owner not in players or any(m.owner != owner or not pkm89.opened(m.raw, self.kind)[self.kind.ball]
+                                           for m in party):
+                continue
+            refs = tuple(m.ref for m in party)
+            self._seen_start = refs, self._seen_start[1] + 1 if self._seen_start[0] == refs else 1
+            if self._seen_start[1] >= STAYS:
+                self.log.append("partida sin guardar: el equipo se ha encontrado por el entrenador")
+                self.owner, self.team = owner, list(party)
+                self.refs = set(refs)
+                self.known |= self.refs
+                self._told_at, self.hurry = self.clock(), True      # ya se puede buscar lo demás
+                self._add(t.at, stride, apart=True)
+            return
+        self._seen_start = (), 0
+
     # --- quién viaja contigo
     def _mine(self, m: Mon) -> bool:
         """¿Capturado y tuyo? Los salvajes y los de otros entrenadores también andan por la memoria."""
@@ -512,7 +589,7 @@ class LiveSwitch:
     def _agree(self):
         refs = {m.ref for m in self.team}
         for t in self.tables.values():
-            t.agrees, t.lacks = {m.ref for m in t.party} == refs, 0
+            t.agrees, t.lacks, t.late = {m.ref for m in t.party} == refs, 0, set()
 
     def _adopt(self, t: Table, now: float):
         old, new = {m.ref for m in self.team}, {m.ref for m in t.party}
@@ -527,7 +604,7 @@ class LiveSwitch:
         """La tabla ha cambiado o le falta alguien: ¿cambia el equipo?"""
         old, new = {m.ref for m in self.team}, {m.ref for m in t.party}
         if new == old:
-            t.agrees, t.lacks = True, 0
+            t.agrees, t.lacks, t.late = True, 0, set()
             if [m.ref for m in t.party] != before and set(before) == new:
                 self.team = list(t.party)           # los has cambiado de orden
             return
@@ -535,7 +612,8 @@ class LiveSwitch:
             if before != [m.ref for m in t.party]:
                 self._adopt(t, now)
             return
-        if not t.agrees or self._fighting(t) or not self._welcome(t):
+        t.late &= new
+        if not t.agrees or t.late or self._fighting(t) or not self._welcome(t):
             return
         if old - new:                               # se va alguien: puede ser la copia del combate, al acabar
             t.lacks += 1
@@ -547,8 +625,8 @@ class LiveSwitch:
         """Un recién capturado aparece junto a los demás aunque no se sepa cómo están colocados."""
         spots = sorted(self.copies) + [t.at for t in self.tables.values() if t.apart]
         have = {m.ref for m in self.team}
-        if not spots or len(have) >= 6 or self.fight.cards and any(
-                t.apart and not self._fighting(t) for t in self.tables.values()):
+        if not spots or len(have) >= 6 or any(t.apart and (t.lacks or self.fight.cards)     # ya lo dirá él
+                                              and not self._fighting(t) for t in self.tables.values()):
             return
         seen = {m.ref: m for m in self._around(spots[self._turn // BOX_EVERY % len(spots)]).values()
                 if m and m.ref not in self.known and m.ref not in have and self._mine(m)}
@@ -669,7 +747,11 @@ class LiveSwitch:
         if left and len(left) < len(self.team):
             self.team = [m for m in self.team if m.ref not in left]
             self.log.append(f"equipo: {len(left)} al PC")
+            # Si has cambiado uno por otro, el sitio del equipo no va a coincidir: no se deja de seguir
+            mine = [t for t in self.tables.values() if t.agrees]
             self._agree()
+            for t in mine:
+                t.agrees, t.late = True, left & {m.ref for m in t.party}
 
     # --- leer
     def _look_at_tables(self, now: float):
@@ -677,7 +759,8 @@ class LiveSwitch:
             raw = self._raw(t)
             if raw == t.raw:
                 t.misses = 0
-                if t.lacks:
+                # Falta alguien, o llegó uno que las cajas aún daban por suyo: se vuelve a mirar
+                if t.lacks or t.agrees and {m.ref for m in t.party} != {m.ref for m in self.team}:
                     self._follow(t, [m.ref for m in t.party], now)
                 continue
             party = self._party(raw, t) if raw else None
@@ -730,6 +813,8 @@ class LiveSwitch:
     def read(self) -> Snapshot | None:
         """Cómo está el equipo ahora mismo; None si no se sabe nada nuevo."""
         now = self.clock()
+        if self._new_game and self.blocks:
+            self._begin()
         self._look_at_tables(now)
         self._look_at_copies(now)
         self._look_at_fight(now)
